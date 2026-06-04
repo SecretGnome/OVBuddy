@@ -12,7 +12,7 @@ WorkingDirectory=/home/pi/ovbuddy
 ExecStartPre=/usr/bin/python3 /home/pi/ovbuddy/gpio-cleanup.py
 # Add a small delay after cleanup
 ExecStartPre=/bin/sleep 1
-ExecStart=/usr/bin/python3 /home/pi/ovbuddy/ovbuddy.py --no-web
+ExecStart=/usr/bin/python3 /home/pi/ovbuddy/launcher.py
 Restart=always
 RestartSec=10
 StandardOutput=journal

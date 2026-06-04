@@ -104,6 +104,15 @@ if OUTPUT_MODE == "hardware" and not TEST_MODE:
         # luma.lcd not installed - that's okay, user might only have eInk
         LCD_AVAILABLE = False
 
+from ovbuddy_display import (
+    DisplayBackend,
+    TerminalDisplayBackend,
+    SimDisplayBackend,
+    HardwareEinkBackend,
+    HardwareLCDBackend,
+    create_display_backend as _create_display_backend_impl,
+)
+
 # Terminal UI mode: in TEST_MODE, render a "screen-like" layout in the terminal.
 TERMINAL_UI = os.getenv("OVBUDDY_TERMINAL_UI", "0") == "1"
 TERMINAL_ASCII = os.getenv("OVBUDDY_TERMINAL_ASCII", "0") == "1"
@@ -229,443 +238,25 @@ def _term_restore():
 # Always register restore; it is safe even when terminal UI isn't used.
 atexit.register(_term_restore)
 
-class DisplayBackend:
-    """Abstract display backend: hardware, terminal, or simulator."""
-    name = "base"
-    supports_pil = False
-    
-    # Default dimensions (eInk 2.13" display)
-    # Subclasses should override these for their specific display
-    width = 250
-    height = 122
-
-    def clear(self, inverted=False):
-        return None
-
-    def show_text(self, title_left, title_right, content_lines, inverted=False):
-        # Default fallback: print.
-        try:
-            print(str(title_left))
-            for ln in content_lines or []:
-                print(str(ln))
-        except Exception:
-            pass
-        return None
-
-    def show_pil(self, image, **_kwargs):
-        # Not supported by default.
-        return None
-
-    def sleep(self):
-        return None
-
-    def pump(self):
-        """Process UI events for backends that need it (e.g., simulator window)."""
-        return None
-
-
-class TerminalDisplayBackend(DisplayBackend):
-    name = "terminal"
-    supports_pil = False
-
-    def clear(self, inverted=False):
-        if _terminal_enabled():
-            _term_home_clear()
-        return None
-
-    def show_text(self, title_left, title_right, content_lines, inverted=False):
-        if _terminal_enabled():
-            _term_render_screen(title_left, title_right, content_lines, inverted=bool(inverted))
-            return None
-        # Non-tty fallback.
-        print(f"{title_left} {title_right}".strip())
-        for ln in content_lines or []:
-            print(ln)
-        return None
-
-    def show_pil(self, image, **_kwargs):
-        # Terminal backend doesn't render images yet; show a placeholder.
-        self.show_text("OVBuddy", get_local_time_str("%H:%M"), ["(image screen)"], inverted=False)
-        return None
-
-
-class SimDisplayBackend(DisplayBackend):
-    """PIL-backed simulator: writes each frame to a PNG.
-
-    The *viewer* is a separate process (`dist/eink_simulator.py`) that watches
-    the PNG and displays it. This keeps the simulator UI decoupled from OVBuddy.
-
-    Simulator resolution can be overridden via:
-    - OVBUDDY_SIM_WIDTH
-    - OVBUDDY_SIM_HEIGHT
-    - display_type in config (eink: 250x122, lcd: 128x128)
-    """
-    name = "sim"
-    supports_pil = True
-
-    def __init__(self, out_path, display_type=None):
-        self.out_path = out_path
-        self._notified = False
-        # Set dimensions based on display type, but allow env var override
-        sim_width = os.getenv("OVBUDDY_SIM_WIDTH")
-        sim_height = os.getenv("OVBUDDY_SIM_HEIGHT")
-        if sim_width and sim_height:
-            try:
-                self.width = int(sim_width)
-                self.height = int(sim_height)
-            except (ValueError, TypeError):
-                # Fall back to display_type-based dimensions
-                if display_type == "lcd":
-                    self.width = 128
-                    self.height = 128
-                else:
-                    self.width = 250
-                    self.height = 122
-        else:
-            # Set dimensions based on display type
-            if display_type == "lcd":
-                self.width = 128
-                self.height = 128
-            else:
-                # Default to eInk dimensions
-                self.width = 250
-                self.height = 122
-
-    def clear(self, inverted=False):
-        # No-op for now.
-        return None
-
-    def show_pil(self, image, **_kwargs):
-        if not PIL_AVAILABLE:
-            raise RuntimeError("PIL not available; cannot render sim output")
-        try:
-            # Ensure mode that saves nicely.
-            img = image
-            if hasattr(img, "mode") and img.mode not in ("1", "L", "RGB"):
-                img = img.convert("RGB")
-            img.save(self.out_path)
-            if not self._notified:
-                print(f"[sim] writing frames to: {self.out_path}")
-                print("[sim] viewer: python3 dist/eink_simulator.py")
-                self._notified = True
-        except Exception as e:
-            print(f"[sim] failed to write frame: {e}")
-        return None
-
-    def show_text(self, title_left, title_right, content_lines, inverted=False):
-        # Render text as terminal for now; sim primarily uses show_pil.
-        TerminalDisplayBackend().show_text(title_left, title_right, content_lines, inverted=inverted)
-        return None
-
-    def pump(self):
-        # Viewer runs in a separate process; nothing to pump here.
-        return None
-
-
-class HardwareEinkBackend(DisplayBackend):
-    name = "hardware_eink"
-    supports_pil = True
-    # eInk 2.13" display dimensions
-    width = 250
-    height = 122
-
-    def __init__(self, epd):
-        self.epd = epd
-        self.last_image = None  # Store last displayed image for partial refresh diffing
-
-    def clear(self, inverted=False):
-        try:
-            clear_color = 0x00 if inverted else 0xFF
-            self.epd.Clear(clear_color)
-        except Exception:
-            pass
-
-    def show_pil(self, image, partial=False, burst=False, debug_line="", debug_status="", **_kwargs):
-        """Display a PIL image. If partial=True, use partial refresh when available.
-        If burst=True, perform multiple partial refreshes (5x) for better image quality.
-        
-        For partial refresh, we simply pass the new image to the Waveshare library's
-        displayPartial() method, which handles ghosting and pixel transitions internally.
-        We don't need to do pixel-level diffing - the library is optimized for this.
-        
-        Burst refresh performs 5 partial refreshes in succession to reduce ghosting
-        while still being faster than a full refresh.
-        """
-        try:
-            # Ensure image is in '1' mode (1-bit monochrome) for eink
-            display_image = image.convert('1') if image.mode != '1' else image
-            
-            if burst and hasattr(self.epd, "displayPartial"):
-                # Burst refresh: multiple partial refreshes for better quality
-                image_buffer = self.epd.getbuffer(display_image)
-                for i in range(5):
-                    self.epd.displayPartial(image_buffer)
-            elif partial and hasattr(self.epd, "displayPartial"):
-                # Use partial refresh - let Waveshare library handle ghosting
-                image_buffer = self.epd.getbuffer(display_image)
-                self.epd.displayPartial(image_buffer)
-            else:
-                # Full refresh: use image as-is
-                image_buffer = self.epd.getbuffer(display_image)
-                self.epd.display(image_buffer)
-            
-            # Store the image we just displayed (after orientation mapping)
-            # This is used to determine if we can use partial refresh next time
-            self.last_image = display_image.copy() if display_image else None
-        except OSError as e:
-            # SPI connection error: attempt to re-init once, then retry full refresh.
-            try:
-                print(f"SPI error, reinitializing display: {e}")
-                self.epd.init()
-                image_buffer = self.epd.getbuffer(image)
-                self.epd.display(image_buffer)
-                # Store image after successful display
-                self.last_image = image.copy() if image else None
-            except Exception as e2:
-                print(f"Failed to reinitialize display: {e2}")
-                raise
-        except Exception as e:
-            if debug_line or debug_status:
-                print(f"Error displaying image ({debug_line}{debug_status}): {e}")
-            else:
-                print(f"Error displaying image: {e}")
-
-    def sleep(self):
-        try:
-            self.epd.sleep()
-        except Exception:
-            pass
-
-
-class HardwareLCDBackend(DisplayBackend):
-    """Backend for Waveshare 1.44" LCD HAT (ST7735 controller)."""
-    name = "hardware_lcd"
-    supports_pil = True
-
-    def __init__(self, device):
-        self.device = device
-        # LCD dimensions for 1.44" HAT: 128x128 pixels
-        self.width = 128
-        self.height = 128
-
-    def clear(self, inverted=False):
-        try:
-            # Clear the LCD display by creating a blank image
-            # Always use RGB mode for ST7735 color LCD
-            from PIL import Image
-            fill_color = 0 if inverted else 255
-            # Create RGB image to ensure full buffer is cleared
-            clear_img = Image.new('RGB', (self.width, self.height), (fill_color, fill_color, fill_color))
-            self.device.display(clear_img)
-        except Exception as e:
-            print(f"Error clearing LCD: {e}")
-
-    def show_pil(self, image, partial=False, debug_line="", debug_status="", inverted=None, **_kwargs):
-        """Display a PIL image on the LCD.
-        
-        Args:
-            inverted: If True, invert the image colors. If None, use global INVERTED setting.
-        """
-        try:
-            from PIL import Image
-            import numpy as np
-            
-            # Get inversion setting: use parameter if provided, otherwise check global
-            if inverted is None:
-                # Access the global INVERTED variable from the module
-                # We need to import it at the module level, but since this is a class method,
-                # we'll read it from the module's globals
-                import sys
-                module_name = __name__
-                if module_name in sys.modules:
-                    module = sys.modules[module_name]
-                    inverted = getattr(module, 'INVERTED', False)
-                else:
-                    inverted = False
-            
-            # Convert monochrome to RGB for color LCD display
-            # eInk images are typically '1' mode (monochrome), LCD needs RGB
-            if image.mode == '1':
-                # Convert monochrome to RGB (white/black -> white/black RGB)
-                image = image.convert('RGB')
-            elif image.mode not in ('RGB', 'RGBA'):
-                image = image.convert('RGB')
-            
-            # Handle RGBA by compositing on black background
-            if image.mode == 'RGBA':
-                bg = Image.new('RGB', image.size, (0, 0, 0))
-                bg.paste(image, mask=image.split()[3])  # Use alpha channel as mask
-                image = bg
-            
-            # Ensure image is exactly LCD dimensions (128x128) to prevent edge artifacts
-            if image.size != (self.width, self.height):
-                # Maintain aspect ratio and center
-                img_ratio = image.width / image.height
-                target_ratio = self.width / self.height
-                
-                if img_ratio > target_ratio:
-                    # Image is wider - fit to width
-                    new_width = self.width
-                    new_height = int(self.width / img_ratio)
-                else:
-                    # Image is taller - fit to height
-                    new_height = self.height
-                    new_width = int(self.height * img_ratio)
-                
-                # Resize with high-quality resampling
-                resized = image.resize((new_width, new_height), Image.Resampling.LANCZOS)
-                
-                # Create a new RGB image with black background and paste centered
-                # Always create exactly (width, height) to fill entire buffer
-                bg_color = (255, 255, 255) if inverted else (0, 0, 0)
-                display_img = Image.new('RGB', (self.width, self.height), bg_color)
-                
-                # Center the resized image
-                x_offset = (self.width - new_width) // 2
-                y_offset = (self.height - new_height) // 2
-                display_img.paste(resized, (x_offset, y_offset))
-                image = display_img
-            else:
-                # Image is already correct size, but ensure it's RGB mode
-                if image.mode != 'RGB':
-                    image = image.convert('RGB')
-            
-            # Apply inversion if needed (invert RGB values)
-            # Note: For LCD displays with colors, we skip inversion to preserve line colors
-            # Inversion is primarily for eInk displays to improve readability
-            if inverted:
-                # Skip inversion for color LCD displays to preserve line colors
-                # The colored rectangles would be inverted (blue -> orange) which is not desired
-                pass
-            
-            # Display the image (luma.lcd device.display() expects RGB PIL Image)
-            # The offsets in device initialization should prevent edge artifacts
-            self.device.display(image)
-        except OSError as e:
-            # SPI connection error: attempt to re-init once
-            try:
-                print(f"SPI error on LCD, reinitializing: {e}")
-                # Reinitialize the device (would need device reference)
-                self.device.display(image)
-            except Exception as e2:
-                print(f"Failed to reinitialize LCD: {e2}")
-                raise
-        except Exception as e:
-            if debug_line or debug_status:
-                print(f"Error displaying image on LCD ({debug_line}{debug_status}): {e}")
-            else:
-                print(f"Error displaying image on LCD: {e}")
-
-    def sleep(self):
-        # LCD doesn't have a sleep mode like eInk
-        # Don't clear on sleep - leave the last displayed content visible
-        # Clearing would show a white screen which is confusing on restart
-        # The display will be properly initialized on next startup
-        try:
-            # Just ensure the device is in a good state, but don't clear the screen
-            pass
-        except Exception:
-            pass
-
 
 def create_display_backend():
     """Create the selected display backend. Returns a DisplayBackend instance."""
-    mode = OUTPUT_MODE
-    if mode == "terminal":
-        return TerminalDisplayBackend()
-    if mode == "sim":
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        out_path = os.getenv("OVBUDDY_SIM_OUT") or os.path.join(current_dir, "sim-output.png")
-        # Check display_type for sim mode (from env var, config, or default to eink)
-        sim_display_type = os.getenv("OVBUDDY_SIM_DISPLAY_TYPE", "").strip().lower()
-        if not sim_display_type:
-            # Try to get from config or global DISPLAY_TYPE
-            try:
-                if 'DISPLAY_TYPE' in globals():
-                    sim_display_type = DISPLAY_TYPE
-                else:
-                    config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), CONFIG_FILE)
-                    if os.path.exists(config_path):
-                        with open(config_path, 'r') as f:
-                            config = json.load(f)
-                            sim_display_type = config.get("display_type", "eink").strip().lower()
-            except Exception:
-                sim_display_type = "eink"
-        # Validate display_type
-        if sim_display_type not in ("eink", "lcd"):
-            sim_display_type = "eink"
-        
-        # Update global DISPLAY_WIDTH and DISPLAY_HEIGHT based on display_type
-        # (unless explicitly overridden by env vars)
-        global DISPLAY_WIDTH, DISPLAY_HEIGHT
-        sim_backend = SimDisplayBackend(out_path, display_type=sim_display_type)
-        # Update globals to match the backend's dimensions (important for rendering code)
-        DISPLAY_WIDTH = sim_backend.width
-        DISPLAY_HEIGHT = sim_backend.height
-        print(f"[sim] Display type: {sim_display_type}, dimensions: {DISPLAY_WIDTH}x{DISPLAY_HEIGHT}")
-        return sim_backend
+    global DISPLAY_WIDTH, DISPLAY_HEIGHT
+    backend = _create_display_backend_impl(
+        OUTPUT_MODE,
+        test_mode=TEST_MODE,
+        config_file="config.json",
+        display_type=DISPLAY_TYPE if "DISPLAY_TYPE" in globals() else None,
+        inverted_getter=lambda: INVERTED,
+        epd_available=EPD_AVAILABLE,
+        lcd_available=LCD_AVAILABLE,
+    )
+    if OUTPUT_MODE == "sim":
+        DISPLAY_WIDTH = backend.width
+        DISPLAY_HEIGHT = backend.height
+    return backend
 
-    # hardware - check config for display type
-    if TEST_MODE:
-        print("Warning: TEST_MODE=1 with OVBUDDY_OUTPUT=hardware; using terminal backend instead.")
-        return TerminalDisplayBackend()
-    
-    # Load config to check display_type (but don't fail if config doesn't exist yet)
-    # Try to use global DISPLAY_TYPE if config has been loaded, otherwise read from file
-    display_type = "eink"  # default
-    try:
-        # Check if DISPLAY_TYPE global is already set (from load_config)
-        if 'DISPLAY_TYPE' in globals():
-            display_type = DISPLAY_TYPE
-        else:
-            # Config not loaded yet, read directly from file
-            config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), CONFIG_FILE)
-            if os.path.exists(config_path):
-                with open(config_path, 'r') as f:
-                    config = json.load(f)
-                    display_type = config.get("display_type", display_type).strip().lower()
-    except Exception:
-        pass  # Use default if config can't be loaded
-    
-    if display_type == "lcd":
-        # Try LCD backend
-        if not LCD_AVAILABLE:
-            print("Warning: LCD driver (luma.lcd) not available; falling back to terminal output.")
-            print("  To install: pip3 install luma.lcd")
-            return TerminalDisplayBackend()
-        try:
-            from luma.core.interface.serial import spi as spi_serial
-            from luma.lcd.device import st7735
-            
-            # Initialize ST7735 for 1.44" LCD HAT
-            # Default pins for Waveshare 1.44" LCD HAT:
-            # - DC: GPIO 25 (pin 22)
-            # - RST: GPIO 27 (pin 13)
-            # - CS: CE0 (GPIO 8, pin 24)
-            # - SPI: SPI0
-            # Note: h_offset and v_offset help align the visible area and prevent edge artifacts
-            # Common values for ST7735R: h_offset=2, v_offset=3
-            serial = spi_serial(port=0, device=0, gpio_DC=25, gpio_RST=27)
-            device = st7735(serial, width=128, height=128, rotate=0, h_offset=2, v_offset=3, bgr=True)
-            # Small delay to ensure device is fully initialized after reset
-            time.sleep(0.1)
-            return HardwareLCDBackend(device)
-        except Exception as e:
-            print(f"Warning: failed to initialize LCD display ({e}); using terminal backend.")
-            import traceback
-            traceback.print_exc()
-            return TerminalDisplayBackend()
-    else:
-        # Default to eInk backend
-        if not EPD_AVAILABLE:
-            print("Warning: EPD driver not available; using terminal backend instead.")
-            return TerminalDisplayBackend()
-        try:
-            epd = epd2in13_V4.EPD()
-        except Exception as e:
-            print(f"Warning: failed to construct EPD object ({e}); using terminal backend.")
-            return TerminalDisplayBackend()
-        return HardwareEinkBackend(epd)
+
 
 # --------------------------
 # VERSION
@@ -819,8 +410,37 @@ DEFAULT_CONFIG = {
     "last_wifi_ssid": "",
     "last_wifi_password": "",
     # Known WiFi networks (SSID -> {password, last_connected, last_seen})
-    "known_wifis": {}
+    "known_wifis": {},
+    # Boot app: OVBuddy (transit) or ClaudeBuddy (desk pet + BLE)
+    "default_app": "OVBuddy",
+    # ClaudeBuddy options (when default_app is ClaudeBuddy)
+    "claude_buddy_device_name": "Claude",
+    "claude_buddy_species": 0,
+    "claude_buddy_mock_ble": False,
 }
+
+# Keys managed outside the main save dict but preserved in config.json
+CONFIG_EXTRA_KEYS = (
+    "default_app",
+    "claude_buddy_device_name",
+    "claude_buddy_species",
+    "claude_buddy_mock_ble",
+    "claude_buddy_input",
+    "config_display_duration",
+)
+
+def _normalize_default_app(value):
+    if not isinstance(value, str):
+        return DEFAULT_CONFIG["default_app"]
+    key = value.strip().lower().replace(" ", "").replace("_", "")
+    if key == "ovbuddy":
+        return "OVBuddy"
+    if key == "claudebuddy":
+        return "ClaudeBuddy"
+    if value.strip() in ("OVBuddy", "ClaudeBuddy"):
+        return value.strip()
+    return DEFAULT_CONFIG["default_app"]
+
 
 def _parse_bool(value, default=False) -> bool:
     """Parse bools that may come from JSON as bool/int/str.
@@ -902,6 +522,11 @@ DISPLAY_AP_PASSWORD = DEFAULT_CONFIG["display_ap_password"]
 LAST_WIFI_SSID = DEFAULT_CONFIG["last_wifi_ssid"]
 LAST_WIFI_PASSWORD = DEFAULT_CONFIG["last_wifi_password"]
 KNOWN_WIFIS = DEFAULT_CONFIG["known_wifis"]
+DEFAULT_APP = DEFAULT_CONFIG["default_app"]
+CLAUDE_BUDDY_DEVICE_NAME = DEFAULT_CONFIG["claude_buddy_device_name"]
+CLAUDE_BUDDY_SPECIES = DEFAULT_CONFIG["claude_buddy_species"]
+CLAUDE_BUDDY_MOCK_BLE = DEFAULT_CONFIG["claude_buddy_mock_ble"]
+CONFIG_EXTRA = {}
 
 # Display constants (not configurable via web)
 DISPLAY_WIDTH = 250
@@ -1053,6 +678,7 @@ def _apply_default_config():
     global INVERTED, MAX_DEPARTURES, DISPLAY_TYPE, DISPLAY_ORIENTATION, FLIP_DISPLAY, REFRESH_MODE, USE_PARTIAL_REFRESH, DEPARTURE_LAYOUT, DESTINATION_SCROLL, FORCE_SCROLL, SCROLL_SPEED_FACTOR, LCD_REFRESH_RATE, EINK_PARTIAL_INTERVAL, UPDATE_REPOSITORY_URL, AUTO_UPDATE
     global AP_FALLBACK_ENABLED, AP_SSID, AP_PASSWORD, DISPLAY_AP_PASSWORD
     global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
 
     STATIONS = DEFAULT_CONFIG["stations"]
     LINES = DEFAULT_CONFIG["lines"]
@@ -1082,6 +708,41 @@ def _apply_default_config():
     LAST_WIFI_SSID = DEFAULT_CONFIG["last_wifi_ssid"]
     LAST_WIFI_PASSWORD = DEFAULT_CONFIG["last_wifi_password"]
     KNOWN_WIFIS = DEFAULT_CONFIG["known_wifis"]
+    DEFAULT_APP = DEFAULT_CONFIG["default_app"]
+    CLAUDE_BUDDY_DEVICE_NAME = DEFAULT_CONFIG["claude_buddy_device_name"]
+    CLAUDE_BUDDY_SPECIES = DEFAULT_CONFIG["claude_buddy_species"]
+    CLAUDE_BUDDY_MOCK_BLE = DEFAULT_CONFIG["claude_buddy_mock_ble"]
+    CONFIG_EXTRA = {}
+
+def _load_config_extras(config: dict):
+    """Load keys preserved in config.json beyond the core OVBuddy fields."""
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
+    DEFAULT_APP = _normalize_default_app(config.get("default_app", DEFAULT_CONFIG["default_app"]))
+    CLAUDE_BUDDY_DEVICE_NAME = str(config.get("claude_buddy_device_name", DEFAULT_CONFIG["claude_buddy_device_name"]))
+    try:
+        CLAUDE_BUDDY_SPECIES = max(0, int(config.get("claude_buddy_species", DEFAULT_CONFIG["claude_buddy_species"])))
+    except (TypeError, ValueError):
+        CLAUDE_BUDDY_SPECIES = DEFAULT_CONFIG["claude_buddy_species"]
+    CLAUDE_BUDDY_MOCK_BLE = _parse_bool(
+        config.get("claude_buddy_mock_ble", DEFAULT_CONFIG["claude_buddy_mock_ble"]),
+        DEFAULT_CONFIG["claude_buddy_mock_ble"],
+    )
+    CONFIG_EXTRA = {}
+    for k, v in config.items():
+        if k not in CONFIG_EXTRA_KEYS and k not in (
+            "stations", "lines", "refresh_interval", "qr_code_display_duration",
+            "destination_prefixes_to_remove", "destination_exceptions", "inverted",
+            "max_departures", "display_type", "display_orientation", "flip_display",
+            "refresh_mode", "use_partial_refresh", "departure_layout", "destination_scroll",
+            "force_scroll", "scroll_speed_factor", "lcd_refresh_rate", "eink_partial_interval",
+            "update_repository_url", "auto_update", "ap_fallback_enabled", "ap_ssid",
+            "ap_password", "display_ap_password", "last_wifi_ssid", "last_wifi_password",
+            "known_wifis",
+        ):
+            CONFIG_EXTRA[k] = v
+    for key in CONFIG_EXTRA_KEYS:
+        if key in config:
+            CONFIG_EXTRA[key] = config[key]
 
 def load_config(force: bool = False):
     """Load configuration from config.json file (unless disabled via web module settings)."""
@@ -1090,6 +751,7 @@ def load_config(force: bool = False):
     global INVERTED, MAX_DEPARTURES, DISPLAY_TYPE, DISPLAY_ORIENTATION, FLIP_DISPLAY, REFRESH_MODE, USE_PARTIAL_REFRESH, DEPARTURE_LAYOUT, DESTINATION_SCROLL, FORCE_SCROLL, SCROLL_SPEED_FACTOR, LCD_REFRESH_RATE, EINK_PARTIAL_INTERVAL, UPDATE_REPOSITORY_URL, AUTO_UPDATE
     global AP_FALLBACK_ENABLED, AP_SSID, AP_PASSWORD, DISPLAY_AP_PASSWORD
     global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
     global CONFIG_LAST_MODIFIED
 
     # Always load web settings first so module flags take effect.
@@ -1180,6 +842,7 @@ def load_config(force: bool = False):
             LAST_WIFI_PASSWORD = str(config.get("last_wifi_password", DEFAULT_CONFIG["last_wifi_password"]))
             known = config.get("known_wifis", DEFAULT_CONFIG["known_wifis"])
             KNOWN_WIFIS = known if isinstance(known, dict) else {}
+            _load_config_extras(config)
 
             print(f"Configuration loaded from {CONFIG_FILE}")
         except json.JSONDecodeError as e:
@@ -1228,7 +891,16 @@ def save_config():
             "known_wifis": KNOWN_WIFIS,
 
             # NOTE: web authentication is stored on the boot partition (SD card root), not in config.json.
+            "default_app": DEFAULT_APP,
+            "claude_buddy_device_name": CLAUDE_BUDDY_DEVICE_NAME,
+            "claude_buddy_species": CLAUDE_BUDDY_SPECIES,
+            "claude_buddy_mock_ble": CLAUDE_BUDDY_MOCK_BLE,
         }
+        if isinstance(CONFIG_EXTRA.get("claude_buddy_input"), dict):
+            config["claude_buddy_input"] = CONFIG_EXTRA["claude_buddy_input"]
+        for key in CONFIG_EXTRA_KEYS:
+            if key in CONFIG_EXTRA and key not in config:
+                config[key] = CONFIG_EXTRA[key]
         
         try:
             with open(config_path, 'w', encoding='utf-8') as f:
@@ -1247,7 +919,7 @@ def save_config():
 def get_config_dict():
     """Get current configuration as a dictionary (thread-safe)"""
     with CONFIG_LOCK:
-        return {
+        d = {
             "stations": STATIONS,
             "lines": LINES,
             "refresh_interval": REFRESH_INTERVAL,
@@ -1275,8 +947,15 @@ def get_config_dict():
             "display_ap_password": DISPLAY_AP_PASSWORD,
             "last_wifi_ssid": LAST_WIFI_SSID,
             "last_wifi_password": LAST_WIFI_PASSWORD,
-            "known_wifis": KNOWN_WIFIS
+            "known_wifis": KNOWN_WIFIS,
+            "default_app": DEFAULT_APP,
+            "claude_buddy_device_name": CLAUDE_BUDDY_DEVICE_NAME,
+            "claude_buddy_species": CLAUDE_BUDDY_SPECIES,
+            "claude_buddy_mock_ble": CLAUDE_BUDDY_MOCK_BLE,
         }
+        if isinstance(CONFIG_EXTRA.get("claude_buddy_input"), dict):
+            d["claude_buddy_input"] = CONFIG_EXTRA["claude_buddy_input"]
+        return d
 
 def update_config(new_config):
     """Update configuration from a dictionary (thread-safe)"""
@@ -1285,12 +964,35 @@ def update_config(new_config):
     global INVERTED, MAX_DEPARTURES, DISPLAY_TYPE, DISPLAY_ORIENTATION, FLIP_DISPLAY, REFRESH_MODE, USE_PARTIAL_REFRESH, DEPARTURE_LAYOUT, DESTINATION_SCROLL, FORCE_SCROLL, SCROLL_SPEED_FACTOR, LCD_REFRESH_RATE, EINK_PARTIAL_INTERVAL, UPDATE_REPOSITORY_URL, AUTO_UPDATE
     global AP_FALLBACK_ENABLED, AP_SSID, AP_PASSWORD, DISPLAY_AP_PASSWORD
     global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
     
     with CONFIG_LOCK:
         load_web_settings()
         if not _is_module_enabled("config_json"):
             print("Config.json module is disabled; refusing to update config")
             return False
+
+        if "default_app" in new_config:
+            DEFAULT_APP = _normalize_default_app(new_config["default_app"])
+            if DEFAULT_APP == "ClaudeBuddy" and DISPLAY_TYPE != "lcd":
+                if "display_type" in new_config and str(new_config["display_type"]).strip().lower() == "lcd":
+                    DISPLAY_TYPE = "lcd"
+                else:
+                    print("Warning: ClaudeBuddy requires display_type 'lcd'")
+        if "claude_buddy_device_name" in new_config:
+            CLAUDE_BUDDY_DEVICE_NAME = str(new_config["claude_buddy_device_name"])
+        if "claude_buddy_species" in new_config:
+            try:
+                CLAUDE_BUDDY_SPECIES = max(0, int(new_config["claude_buddy_species"]))
+            except (TypeError, ValueError):
+                pass
+        if "claude_buddy_mock_ble" in new_config:
+            CLAUDE_BUDDY_MOCK_BLE = _parse_bool(
+                new_config["claude_buddy_mock_ble"],
+                CLAUDE_BUDDY_MOCK_BLE,
+            )
+        if "claude_buddy_input" in new_config and isinstance(new_config["claude_buddy_input"], dict):
+            CONFIG_EXTRA["claude_buddy_input"] = new_config["claude_buddy_input"]
 
         if "stations" in new_config:
             STATIONS = new_config["stations"] if isinstance(new_config["stations"], list) else [new_config["stations"]]
@@ -4965,6 +4667,53 @@ if FLASK_AVAILABLE:
             global config_reload_needed
             config_reload_needed = True
             return jsonify({"success": True, "message": "Config reload triggered"})
+        except Exception as e:
+            return jsonify({"success": False, "error": str(e)}), 500
+
+    @app.route('/api/claude-buddy/input', methods=['POST'])
+    def claude_buddy_input():
+        """Queue a virtual button action for ClaudeBuddy (testing / headless)."""
+        try:
+            data = request.get_json() or {}
+            action = str(data.get("action", "")).strip().lower()
+            allowed = {
+                "approve", "deny", "next", "menu", "scroll_up", "scroll_down",
+                "key1", "key2", "key3", "joy_up", "joy_down", "joy_left", "joy_right", "joy_press",
+            }
+            if action not in allowed:
+                return jsonify({"success": False, "error": f"Invalid action. Allowed: {sorted(allowed)}"}), 400
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            trigger = os.path.join(script_dir, ".claude_buddy_input")
+            with open(trigger, "w", encoding="utf-8") as f:
+                json.dump({"action": action, "ts": time.time()}, f)
+            return jsonify({"success": True, "action": action})
+        except Exception as e:
+            return jsonify({"success": False, "error": str(e)}), 500
+
+    @app.route('/api/claude-buddy/status', methods=['GET'])
+    def claude_buddy_status():
+        """Read ClaudeBuddy runtime status written by the display process."""
+        try:
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            path = os.path.join(script_dir, ".claude_buddy_status.json")
+            if not os.path.isfile(path):
+                return jsonify({
+                    "available": False,
+                    "message": "ClaudeBuddy display service not running or status not yet written",
+                })
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data["available"] = True
+            return jsonify(data)
+        except Exception as e:
+            return jsonify({"available": False, "error": str(e)}), 500
+
+    @app.route('/api/claude-buddy/species', methods=['GET'])
+    def claude_buddy_species():
+        """List ported species for the web UI dropdown."""
+        try:
+            from claude_buddy.species import SPECIES, species_count
+            return jsonify({"count": species_count(), "names": list(SPECIES)})
         except Exception as e:
             return jsonify({"success": False, "error": str(e)}), 500
 

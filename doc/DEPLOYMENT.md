@@ -33,7 +33,7 @@ cd scripts
 
 What it does (high level):
 - copies files to `/home/${PI_USER}/ovbuddy`
-- installs Python/system dependencies
+- installs Python/system dependencies (including pre-built **dbus-fast** / **zeroconf** from `retrieved-packages/` when present)
 - installs/refreshes sudoers rules used by the web UI
 - installs/refreshes Bonjour/mDNS fixes (Avahi)
 - installs/refreshes systemd services (`ovbuddy`, `ovbuddy-web`, `ovbuddy-wifi`)
@@ -53,7 +53,16 @@ cd scripts
 ./deploy.sh --skip-deploy
 ```
 
+## Pre-built packages (optional, faster deploys)
 
+Some dependencies compile slowly on Pi Zero hardware. After the first slow install on a Pi, cache artifacts on your workstation:
+
+| Package | Retrieve script | Doc |
+|---------|-----------------|-----|
+| zeroconf | `./scripts/retrieve-zeroconf.sh` | [`doc/ZEROCONF_INSTALLATION.md`](ZEROCONF_INSTALLATION.md) |
+| dbus-fast (bless) | `./scripts/retrieve-dbus-fast.sh` | [`doc/DBUS_FAST_INSTALLATION.md`](DBUS_FAST_INSTALLATION.md) |
+
+Place outputs in `retrieved-packages/` (gitignored). `deploy.sh` installs matching wheels/archives before pip would rebuild them.
 
 
 

@@ -1,0 +1,4 @@
+ClaudeBuddy port includes code derived from claude-desktop-buddy (Anthropic, MIT).
+See https://github.com/anthropics/claude-buddy
+
+GIF assets installed via folder-push are third-party (e.g. bufo) and not covered by MIT.

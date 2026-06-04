@@ -8,6 +8,126 @@ let _CONFIG_INIT = false;
 let _WEBAUTH_INIT = false;
 let _SERVICES_INIT = false;
 let _WIFI_INIT = false;
+let _lastDefaultApp = 'OVBuddy';
+let _claudeStatusPollTimer = null;
+
+function updateDefaultAppVisibility() {
+    const sel = document.getElementById('default_app');
+    const claudeBlock = document.getElementById('claudeBuddySettings');
+    const transitSection = document.getElementById('ovbuddyTransitSection');
+    if (!sel) return;
+    const isClaude = sel.value === 'ClaudeBuddy';
+    if (claudeBlock) {
+        claudeBlock.style.display = isClaude ? '' : 'none';
+    }
+    if (transitSection) {
+        transitSection.style.display = isClaude ? 'none' : '';
+        transitSection.style.opacity = '1';
+    }
+    document.querySelectorAll('[data-app-mode="ovbuddy"]').forEach((el) => {
+        const parentSection = el.closest('.config-section');
+        if (parentSection && parentSection.id === 'ovbuddyTransitSection') return;
+        el.style.display = isClaude ? 'none' : '';
+    });
+    document.querySelectorAll('[data-app-mode="claude"]').forEach((el) => {
+        el.style.display = isClaude ? '' : 'none';
+    });
+    if (isClaude) {
+        const displayType = document.getElementById('display_type');
+        if (displayType && displayType.value !== 'lcd') {
+            if (confirm('ClaudeBuddy requires the LCD display. Switch display type to LCD now?')) {
+                displayType.value = 'lcd';
+                updateDisplayTypeVisibility('lcd');
+            }
+        }
+        loadClaudeBuddySpecies();
+        startClaudeBuddyStatusPoll();
+    } else {
+        stopClaudeBuddyStatusPoll();
+    }
+}
+
+function stopClaudeBuddyStatusPoll() {
+    if (_claudeStatusPollTimer) {
+        clearInterval(_claudeStatusPollTimer);
+        _claudeStatusPollTimer = null;
+    }
+}
+
+function startClaudeBuddyStatusPoll() {
+    stopClaudeBuddyStatusPoll();
+    refreshClaudeBuddyStatus();
+    _claudeStatusPollTimer = setInterval(refreshClaudeBuddyStatus, 5000);
+}
+
+async function loadClaudeBuddySpecies() {
+    const sel = document.getElementById('claude_buddy_species');
+    if (!sel || sel.options.length > 0) return;
+    try {
+        const r = await fetch('/api/claude-buddy/species');
+        const data = await r.json();
+        const names = data.names || [];
+        sel.innerHTML = '';
+        names.forEach((name, i) => {
+            const opt = document.createElement('option');
+            opt.value = String(i);
+            opt.textContent = name;
+            sel.appendChild(opt);
+        });
+    } catch (e) {
+        console.warn('Could not load species list:', e);
+    }
+}
+
+async function refreshClaudeBuddyStatus() {
+    const el = document.getElementById('claudeBuddyStatusText');
+    if (!el) return;
+    const defaultApp = document.getElementById('default_app');
+    if (!defaultApp || defaultApp.value !== 'ClaudeBuddy') return;
+    try {
+        const r = await fetch('/api/claude-buddy/status');
+        const data = await r.json();
+        if (!data.available) {
+            el.textContent = data.message || 'ClaudeBuddy display service not reporting status yet.';
+            return;
+        }
+        const lines = [
+            `BLE: ${data.ble_connected ? 'connected' : 'advertising / waiting'}`,
+            `Name: ${data.ble_name || data.device_name || '—'}`,
+            `Persona: ${data.persona || '—'}`,
+            `Message: ${data.msg || '(none)'}`,
+        ];
+        if (data.passkey) {
+            lines.push(`Pairing PIN: ${String(data.passkey).padStart(6, '0')}`);
+        }
+        if (data.screen_off) {
+            lines.push('Screen: off (KEY3 to wake)');
+        }
+        el.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
+    } catch (e) {
+        el.textContent = 'Could not load status.';
+    }
+}
+
+function restartDisplayService() {
+    return fetch('/api/services/ovbuddy/restart', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+    })
+        .then(r => r.json())
+        .then(data => {
+            if (data.success) {
+                showMessage('Display service restarted.', 'success');
+            } else {
+                showMessage('Restart failed: ' + (data.error || 'unknown error'), 'error');
+            }
+            return data;
+        })
+        .catch(err => {
+            console.error('restart display service:', err);
+            showMessage('Could not restart display service', 'error');
+        });
+}
 
 function getDefaultModules() {
     return {
@@ -311,6 +431,27 @@ function loadConfiguration() {
             document.getElementById('ap_ssid').value = data.ap_ssid || 'OVBuddy';
             document.getElementById('ap_password').value = data.ap_password || '';
             document.getElementById('display_ap_password').checked = data.display_ap_password || false;
+
+            const defaultAppSel = document.getElementById('default_app');
+            if (defaultAppSel) {
+                defaultAppSel.value = data.default_app || 'OVBuddy';
+                _lastDefaultApp = defaultAppSel.value;
+            }
+            const cbName = document.getElementById('claude_buddy_device_name');
+            if (cbName) {
+                cbName.value = data.claude_buddy_device_name || 'Claude';
+            }
+            const cbSpecies = document.getElementById('claude_buddy_species');
+            if (cbSpecies) {
+                loadClaudeBuddySpecies().then(() => {
+                    cbSpecies.value = String(data.claude_buddy_species ?? 0);
+                });
+            }
+            const cbMock = document.getElementById('claude_buddy_mock_ble');
+            if (cbMock) {
+                cbMock.checked = !!data.claude_buddy_mock_ble;
+            }
+            updateDefaultAppVisibility();
         })
         .catch(error => {
             console.error('Error loading config:', error);
@@ -441,8 +582,16 @@ function saveConfiguration(event) {
     event.preventDefault();
     console.log('Saving configuration...');
     
+    const defaultAppSel = document.getElementById('default_app');
+    const newDefaultApp = defaultAppSel ? defaultAppSel.value : 'OVBuddy';
+    const defaultAppChanged = newDefaultApp !== _lastDefaultApp;
+
     // Parse form data
     const config = {
+        default_app: newDefaultApp,
+        claude_buddy_device_name: document.getElementById('claude_buddy_device_name')?.value || 'Claude',
+        claude_buddy_species: parseInt(document.getElementById('claude_buddy_species')?.value, 10) || 0,
+        claude_buddy_mock_ble: document.getElementById('claude_buddy_mock_ble')?.checked || false,
         stations: document.getElementById('stations').value
             .split('\n')
             .map(s => s.trim())
@@ -521,15 +670,27 @@ function saveConfiguration(event) {
         if (data && data.success) {
             showMessage('Configuration saved and reloaded! Changes are now active.', 'success');
         } else if (data) {
-            // Reload might have failed, but config was saved
             showMessage('Configuration saved! Changes will be applied on next refresh.', 'success');
+        }
+        _lastDefaultApp = newDefaultApp;
+        if (defaultAppChanged) {
+            if (confirm('Default app changed. Restart the display service now to apply on boot?')) {
+                restartDisplayService();
+            } else {
+                showMessage('Saved. Restart the ovbuddy display service when ready.', 'success');
+            }
         }
     })
     .catch(error => {
         console.error('Error:', error);
-        // Config might have been saved even if reload failed
         if (!error.message || !error.message.includes('Config save failed')) {
             showMessage('Configuration saved, but reload may have failed. Changes will be applied shortly.', 'success');
+            if (defaultAppChanged) {
+                _lastDefaultApp = newDefaultApp;
+                if (confirm('Default app changed. Restart the display service now?')) {
+                    restartDisplayService();
+                }
+            }
         } else {
             showMessage('Error saving configuration', 'error');
         }
@@ -1580,6 +1741,10 @@ function maybeInitEnabledModules() {
             displayTypeSelect.addEventListener('change', function() {
                 updateDisplayTypeVisibility(this.value);
             });
+        }
+        const defaultAppSelect = document.getElementById('default_app');
+        if (defaultAppSelect) {
+            defaultAppSelect.addEventListener('change', updateDefaultAppVisibility);
         }
         // Add event listener for refresh mode select changes
         const refreshModeSelect = document.getElementById('refresh_mode');

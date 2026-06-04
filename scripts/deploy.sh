@@ -328,10 +328,14 @@ else
         echo "  → pi-tools/ (directory)"
         sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/pi-tools" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
     fi
+    if [ -d "$DIST_DIR/claude_buddy" ]; then
+        echo "  → claude_buddy/ (directory)"
+        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/claude_buddy" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
+    fi
 
     echo -e "${GREEN}ovbuddy.py deployed successfully!${NC}"
     echo ""
-    echo "Note: -main deploys ovbuddy.py plus web UI assets (templates/static). To deploy everything, run without -main."
+    echo "Note: -main deploys ovbuddy.py plus web UI assets (templates/static/claude_buddy). To deploy everything, run without -main."
 else
     echo "Copying files from $DIST_DIR/ folder..."
     
@@ -356,6 +360,10 @@ else
     if [ -d "$DIST_DIR/pi-tools" ]; then
         echo "  → pi-tools/ (directory)"
         sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/pi-tools" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
+    fi
+    if [ -d "$DIST_DIR/claude_buddy" ]; then
+        echo "  → claude_buddy/ (directory)"
+        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/claude_buddy" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
     fi
 
     # Make scripts executable
@@ -537,6 +545,111 @@ if [ "$DEPLOY_MAIN_ONLY" != true ]; then
         else
             echo -e "${GREEN}  ✓ luma.lcd already installed${NC}"
         fi
+
+        # dbus-fast (bless dependency — slow to compile on armv6l; use cached wheel when available)
+        DBUS_FAST_OK=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import dbus_fast' 2>/dev/null && echo 'true' || echo 'false'")
+        if [ "$DBUS_FAST_OK" != "true" ]; then
+            TARGET_PY=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 --version | grep -oE '[0-9]+\\.[0-9]+' | head -1")
+            TARGET_ARCH=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "uname -m")
+            PY_TAG="cp${TARGET_PY//./}"
+            case "$TARGET_ARCH" in
+                armv6l) PLAT_TAG="linux_armv6l" ;;
+                armv7l) PLAT_TAG="linux_armv7l" ;;
+                aarch64) PLAT_TAG="linux_aarch64" ;;
+                *) PLAT_TAG="linux_${TARGET_ARCH}" ;;
+            esac
+
+            DBUS_WHEEL=""
+            for w in "$PROJECT_ROOT/retrieved-packages"/dbus_fast-*.whl; do
+                [ -f "$w" ] || continue
+                wbase=$(basename "$w")
+                if [[ "$wbase" == *"${PY_TAG}"* ]] && [[ "$wbase" == *"${PLAT_TAG}"* ]]; then
+                    DBUS_WHEEL="$w"
+                    break
+                fi
+            done
+
+            if [ -n "$DBUS_WHEEL" ]; then
+                echo -e "${YELLOW}  Installing dbus-fast from pre-built wheel...${NC}"
+                WHEEL_NAME=$(basename "$DBUS_WHEEL")
+                REMOTE_WHEEL="/tmp/${WHEEL_NAME}"
+                if sshpass -p "$PI_PASSWORD" scp $SCP_OPTS "$DBUS_WHEEL" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_WHEEL}" 2>/dev/null; then
+                    if sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "pip3 install --user --break-system-packages '${REMOTE_WHEEL}' && rm -f '${REMOTE_WHEEL}'" 2>/dev/null || \
+                       sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "pip3 install --break-system-packages '${REMOTE_WHEEL}' && rm -f '${REMOTE_WHEEL}'" 2>/dev/null; then
+                        DBUS_VER=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import dbus_fast; print(getattr(dbus_fast, \"__version__\", \"ok\"))' 2>&1")
+                        if [ $? -eq 0 ]; then
+                            echo -e "${GREEN}  ✓ dbus-fast installed from wheel (version: ${DBUS_VER})${NC}"
+                            DBUS_FAST_OK="true"
+                        else
+                            echo -e "${YELLOW}  ⚠ dbus-fast wheel install failed: ${DBUS_VER}${NC}"
+                        fi
+                    else
+                        echo -e "${YELLOW}  ⚠ dbus-fast pip install failed${NC}"
+                    fi
+                else
+                    echo -e "${YELLOW}  ⚠ Failed to upload dbus-fast wheel${NC}"
+                fi
+            else
+                DBUS_TAR=""
+                for t in "$PROJECT_ROOT/retrieved-packages"/dbus-fast-*.tar.gz; do
+                    [ -f "$t" ] || continue
+                    tbase=$(basename "$t")
+                    if [[ "$tbase" == *"python${TARGET_PY}"* ]] && [[ "$tbase" == *"${TARGET_ARCH}"* ]]; then
+                        DBUS_TAR="$t"
+                        break
+                    fi
+                done
+                if [ -n "$DBUS_TAR" ]; then
+                    echo -e "${YELLOW}  Installing dbus-fast from pre-built tarball...${NC}"
+                    USER_SITE_PACKAGES=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import site; print(site.getusersitepackages())' 2>/dev/null")
+                    TAR_NAME=$(basename "$DBUS_TAR")
+                    REMOTE_TAR="/tmp/${TAR_NAME}"
+                    if [ -n "$USER_SITE_PACKAGES" ] && sshpass -p "$PI_PASSWORD" scp $SCP_OPTS "$DBUS_TAR" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_TAR}" 2>/dev/null; then
+                        if sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "mkdir -p '${USER_SITE_PACKAGES}' && cd '${USER_SITE_PACKAGES}' && tar -xzf '${REMOTE_TAR}' && rm -f '${REMOTE_TAR}'" 2>/dev/null; then
+                            DBUS_VER=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import dbus_fast; print(getattr(dbus_fast, \"__version__\", \"ok\"))' 2>&1")
+                            if [ $? -eq 0 ]; then
+                                echo -e "${GREEN}  ✓ dbus-fast installed from tarball (version: ${DBUS_VER})${NC}"
+                                DBUS_FAST_OK="true"
+                            fi
+                        fi
+                    fi
+                fi
+                if [ "$DBUS_FAST_OK" != "true" ]; then
+                    echo -e "${YELLOW}  ⚠ No matching dbus-fast package in retrieved-packages/ (need ${PY_TAG} + ${PLAT_TAG})${NC}"
+                    echo -e "${YELLOW}     After first bless install, run: ./scripts/retrieve-dbus-fast.sh${NC}"
+                fi
+            fi
+        else
+            echo -e "${GREEN}  ✓ dbus-fast already installed${NC}"
+        fi
+
+        # bleak / bless (ClaudeBuddy BLE peripheral) — one pip session, retry on SSH flake
+        BLE_OK=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import bleak, bless' 2>/dev/null && echo true || echo false")
+        if [ "$BLE_OK" != "true" ]; then
+            echo -e "${YELLOW}  Installing bleak and bless (ClaudeBuddy BLE)...${NC}"
+            BLE_INSTALL_OK=false
+            if sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "cd ${REMOTE_DIR} && pip3 install --user bleak bless 2>/dev/null" || \
+               sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "cd ${REMOTE_DIR} && pip3 install --break-system-packages bleak bless"; then
+                BLE_INSTALL_OK=true
+            fi
+            if [ "$BLE_INSTALL_OK" != "true" ]; then
+                echo -e "${YELLOW}  Retrying bleak/bless install after SSH hiccup...${NC}"
+                sleep 2
+                if sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "cd ${REMOTE_DIR} && pip3 install --user bleak bless 2>/dev/null" || \
+                   sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "cd ${REMOTE_DIR} && pip3 install --break-system-packages bleak bless"; then
+                    BLE_INSTALL_OK=true
+                fi
+            fi
+            BLE_OK=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import bleak, bless' 2>/dev/null && echo true || echo false")
+            if [ "$BLE_OK" = "true" ]; then
+                BLE_VER=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import bleak; print(getattr(bleak, \"__version__\", \"ok\"))' 2>/dev/null" || echo "?")
+                echo -e "${GREEN}  ✓ bleak and bless installed (bleak ${BLE_VER})${NC}"
+            else
+                echo -e "${YELLOW}  ⚠ bleak/bless not importable (ClaudeBuddy BLE may use mock mode)${NC}"
+            fi
+        else
+            echo -e "${GREEN}  ✓ bleak and bless already installed${NC}"
+        fi
         
         # zeroconf (optional, for Bonjour/mDNS support)
         ZEROCONF_INSTALLED=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "python3 -c 'import zeroconf' 2>/dev/null && echo 'true' || echo 'false'")
@@ -707,7 +820,36 @@ if [ "$DEPLOY_MAIN_ONLY" != true ]; then
     
     if echo "$SPI_RESULT" | grep -q "MODULE_LOADED"; then
         echo -e "${GREEN}  ✓ SPI kernel module is loaded${NC}"
-    elif echo "$SPI_RESULT" | grep -q "MODULE_NOT_LOADED"; then
+    fi
+
+    # LCD HAT button/joystick pull-ups (Waveshare 1.44" LCD HAT)
+    echo ""
+    echo -e "${YELLOW}Checking LCD HAT GPIO pull-ups in config.txt...${NC}"
+    GPIO_PULL_LINE='gpio=6,19,5,26,13,21,20,16=pu'
+    GPIO_RESULT=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "
+        CONFIG_FILE=''
+        if [ -f /boot/firmware/config.txt ]; then CONFIG_FILE=/boot/firmware/config.txt
+        elif [ -f /boot/config.txt ]; then CONFIG_FILE=/boot/config.txt; fi
+        if [ -z \"\$CONFIG_FILE\" ]; then echo MISSING_CONFIG; exit 0; fi
+        if grep -qF '${GPIO_PULL_LINE}' \"\$CONFIG_FILE\" 2>/dev/null; then echo ALREADY_SET
+        else echo '${GPIO_PULL_LINE}' | sudo tee -a \"\$CONFIG_FILE\" >/dev/null && echo ADDED; fi
+    " 2>&1)
+    if echo "$GPIO_RESULT" | grep -q "ALREADY_SET"; then
+        echo -e "${GREEN}  ✓ LCD HAT GPIO pull-ups already in config.txt${NC}"
+    elif echo "$GPIO_RESULT" | grep -q "ADDED"; then
+        echo -e "${GREEN}  ✓ Added LCD HAT GPIO pull-ups to config.txt${NC}"
+    else
+        echo -e "${YELLOW}  ⚠ Could not configure LCD HAT GPIO pull-ups${NC}"
+    fi
+
+    # Bluetooth for ClaudeBuddy BLE
+    echo ""
+    echo -e "${YELLOW}Checking Bluetooth (ClaudeBuddy)...${NC}"
+    sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" \
+        "sudo apt-get install -y bluez bluetooth pi-bluetooth 2>/dev/null; sudo systemctl enable bluetooth 2>/dev/null; sudo systemctl start bluetooth 2>/dev/null" || \
+        echo -e "${YELLOW}  ⚠ Bluetooth packages may need manual install${NC}"
+
+    if echo "$SPI_RESULT" | grep -q "MODULE_NOT_LOADED"; then
         echo -e "${YELLOW}  ⚠ SPI kernel module not loaded - reboot required${NC}"
     fi
     

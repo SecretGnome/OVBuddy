@@ -852,6 +852,9 @@ if [ -f "$BOOT_MNT/config.txt" ]; then
   if ! grep -q '^dtparam=spi=on' "$BOOT_MNT/config.txt" 2>/dev/null; then
     echo 'dtparam=spi=on' >> "$BOOT_MNT/config.txt"
   fi
+  if ! grep -qF 'gpio=6,19,5,26,13,21,20,16=pu' "$BOOT_MNT/config.txt" 2>/dev/null; then
+    echo 'gpio=6,19,5,26,13,21,20,16=pu' >> "$BOOT_MNT/config.txt"
+  fi
 fi
 
 CURRENT_HOSTNAME=$(cat /etc/hostname | tr -d " \t\n\r")

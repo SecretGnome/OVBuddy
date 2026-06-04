@@ -98,7 +98,15 @@ sudo systemctl status ovbuddy ovbuddy-web ovbuddy-wifi avahi-daemon
 sudo journalctl -u ovbuddy -u ovbuddy-web -n 100 --no-pager
 ```
 
+## ClaudeBuddy: white or blank LCD
 
+See [`doc/CLAUDE_BUDDY.md`](CLAUDE_BUDDY.md). Quick check:
+
+```bash
+journalctl -u ovbuddy -b --no-pager | tail -80
+```
+
+Expect `hardware_lcd` and an LCD splash at startup. If the service uses the `terminal` backend or exits with an LCD error, fix `luma.lcd` and SPI/GPIO, then `sudo systemctl restart ovbuddy`.
 
 
 

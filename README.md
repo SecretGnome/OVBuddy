@@ -50,6 +50,8 @@ cd scripts
 ./deploy.sh
 ```
 
+After the first deploy that installs ClaudeBuddy BLE deps (`bless` compiles **dbus-fast** on the Pi), run `./scripts/retrieve-dbus-fast.sh` once to cache the wheel for faster future deploys — see [`doc/DBUS_FAST_INSTALLATION.md`](doc/DBUS_FAST_INSTALLATION.md).
+
 Useful flags:
 - `-main`: deploy `ovbuddy.py` (+ web UI assets) only
 - `-reboot`: reboot after deploy and verify services
@@ -69,6 +71,8 @@ Credentials come from a plain text file on the Pi’s boot partition:
 
 Primary settings live in `/home/<PI_USER>/ovbuddy/config.json` (stations, refresh interval, AP fallback, etc.). Defaults are shipped in `dist/config.json`.
 
+Use `default_app` (`OVBuddy` or `ClaudeBuddy`) to choose which app starts on boot; change it in the web UI under **Application** or in `config.json`. See [`doc/CLAUDE_BUDDY.md`](doc/CLAUDE_BUDDY.md).
+
 ## Documentation
 
 - [`doc/SD_CARD_SETUP.md`](doc/SD_CARD_SETUP.md)
@@ -78,5 +82,7 @@ Primary settings live in `/home/<PI_USER>/ovbuddy/config.json` (stations, refres
 - [`doc/TERMINAL_PREVIEW.md`](doc/TERMINAL_PREVIEW.md)
 - [`doc/SIMULATOR.md`](doc/SIMULATOR.md)
 - [`doc/TROUBLESHOOTING.md`](doc/TROUBLESHOOTING.md)
+- [`doc/CLAUDE_BUDDY.md`](doc/CLAUDE_BUDDY.md)
 - [`doc/ZEROCONF_INSTALLATION.md`](doc/ZEROCONF_INSTALLATION.md)
+- [`doc/DBUS_FAST_INSTALLATION.md`](doc/DBUS_FAST_INSTALLATION.md)
 

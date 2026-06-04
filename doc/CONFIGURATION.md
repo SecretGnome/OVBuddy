@@ -8,6 +8,9 @@ The repository ships defaults in `dist/config.json`.
 
 ## Common settings (and defaults)
 
+- `default_app` (string): `"OVBuddy"` or `"ClaudeBuddy"` — which app the display service starts (via `launcher.py`). Changing this requires restarting the `ovbuddy` systemd service. ClaudeBuddy requires `display_type: "lcd"`. See [`doc/CLAUDE_BUDDY.md`](CLAUDE_BUDDY.md).
+- `claude_buddy_device_name` (string): BLE advertisement prefix (default `"Claude"`)
+- `claude_buddy_species` (int): species index 0–17 (default `0`)
 - `stations` (array of strings): `["Zürich Saalsporthalle", "Zürich, Saalsporthalle"]`
 - `lines` (array of strings): `["S4", "T13", "T5"]`
 - `refresh_interval` (seconds): `20`

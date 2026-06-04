@@ -8,4 +8,6 @@ gpiozero>=1.6.2
 spidev>=3.5
 lgpio>=0.2.0.0
 luma.lcd>=2.9.0
+bleak>=0.21.0
+bless>=0.2.6
 
