@@ -5,7 +5,7 @@ from __future__ import annotations
 from PIL import Image, ImageDraw, ImageFont
 
 from . import colors as C
-from .state import AppState, DisplayMode, PersonaState
+from .state import AppState, DisplayMode, PersonaState, STATE_NAMES
 from .species import get_species_module
 
 

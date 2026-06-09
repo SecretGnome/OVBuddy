@@ -124,6 +124,21 @@
                                         <select id="claude_buddy_species" name="claude_buddy_species"></select>
                                     </div>
                                     <div class="form-group span-2">
+                                        <label for="claude_buddy_source">Source mode <span class="help-icon" title="How the Pi receives Claude activity. BLE = Claude Desktop via Bluetooth. Terminal = Claude Code CLI via HTTP hooks. Both = either path can drive the display.">ⓘ</span></label>
+                                        <select id="claude_buddy_source" name="claude_buddy_source" onchange="updateClaudeBuddyModeUI()">
+                                            <option value="ble">BLE (Claude Desktop)</option>
+                                            <option value="terminal">Terminal / Claude Code (HTTP)</option>
+                                            <option value="both">Both (BLE + Terminal)</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group span-2" id="claudeBuddyPiUrlRow" style="display: none;">
+                                        <label>Mac setup <span class="help-icon" title="Add these lines to CLAUDE_BUDDY_PI_URL in your Mac .env so terminal hooks know where to send heartbeats.">ⓘ</span></label>
+                                        <div class="help-text" style="margin: 0; font-family: monospace; font-size: 0.85em; padding: 0.4rem 0.5rem; background: rgba(0,0,0,0.2); border-radius: 3px;">
+                                            CLAUDE_BUDDY_PI_URL=http://ovbuddy.local:8080<br>
+                                            CLAUDE_BUDDY_PASSCODE=<span id="claudeBuddyPasscodeHint"></span>
+                                        </div>
+                                    </div>
+                                    <div class="form-group span-2">
                                         <label class="checkbox-label">
                                             <input type="checkbox" id="claude_buddy_mock_ble" name="claude_buddy_mock_ble">
                                             Mock BLE (UI test without Claude Desktop) <span class="help-icon" title="Requires display service restart">ⓘ</span>
@@ -134,8 +149,11 @@
                                         <input type="text" id="claude_buddy_passcode" name="claude_buddy_passcode" placeholder="Leave empty to accept all" autocomplete="off">
                                     </div>
                                 </div>
-                                <div class="help-text" data-app-mode="claude">
+                                <div id="claudeBuddyHelpBle" class="help-text">
                                     Pairing uses Claude Desktop (no API key on the Pi): Help → Troubleshooting → Enable Developer Mode → Developer → Open Hardware Buddy → Connect → choose <strong>Claude-XXXX</strong>.
+                                </div>
+                                <div id="claudeBuddyHelpTerminal" class="help-text" style="display: none;">
+                                    Terminal mode: install the Mac-side hooks with <code>install-terminal-buddy-standalone.sh</code>, then set <code>CLAUDE_BUDDY_PI_URL</code> (and optionally <code>CLAUDE_BUDDY_PASSCODE</code>) in your Mac <code>.env</code>.
                                 </div>
                                 <div id="claudeBuddyStatusPanel" class="config-section" style="margin-top: 1rem; padding: 0.75rem; background: rgba(0,0,0,0.15); border-radius: 4px;" data-app-mode="claude">
                                     <h4 style="margin: 0 0 0.5rem 0;">Live status</h4>

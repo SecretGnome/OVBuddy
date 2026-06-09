@@ -4676,6 +4676,25 @@ if FLASK_AVAILABLE:
                 # Also create trigger files for inter-process communication
                 _create_config_reload_trigger()
                 _create_refresh_trigger()  # Force immediate refresh to show new config
+
+                # ClaudeBuddy display settings require a service restart to take effect
+                _CLAUDE_BUDDY_RESTART_KEYS = {
+                    "claude_buddy_species", "claude_buddy_source", "claude_buddy_mock_ble",
+                    "claude_buddy_device_name", "claude_buddy_passcode", "default_app",
+                }
+                if DEFAULT_APP == "ClaudeBuddy" and _CLAUDE_BUDDY_RESTART_KEYS & set(new_config.keys()):
+                    def _restart_display():
+                        import time as _time
+                        _time.sleep(0.5)
+                        try:
+                            subprocess.run(
+                                ["sudo", "-n", "systemctl", "restart", "ovbuddy"],
+                                timeout=10, check=False,
+                            )
+                        except Exception as _e:
+                            print(f"claude_buddy: service restart failed: {_e}")
+                    threading.Thread(target=_restart_display, daemon=True).start()
+
                 return jsonify({"success": True})
             else:
                 return jsonify({"success": False, "error": "Failed to save configuration"}), 500

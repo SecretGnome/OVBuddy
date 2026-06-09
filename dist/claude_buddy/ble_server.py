@@ -132,7 +132,12 @@ class BLEServer:
     async def _async_send(self, data: bytes):
         if self._server and hasattr(self._server, "get_characteristic"):
             try:
-                await self._server.update_value(NUS_SERVICE, NUS_TX, data)
+                char = self._server.get_characteristic(NUS_TX)
+                if char is not None:
+                    char.value = bytearray(data)
+                result = self._server.update_value(NUS_SERVICE, NUS_TX)
+                if asyncio.iscoroutine(result):
+                    await result
             except Exception as e:
                 print(f"BLE TX error: {e}")
 

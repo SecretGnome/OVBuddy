@@ -120,6 +120,17 @@ async function refreshClaudeBuddyStatus() {
     }
 }
 
+function updateClaudeBuddyModeUI() {
+    const source = document.getElementById('claude_buddy_source')?.value || 'ble';
+    const piUrlRow = document.getElementById('claudeBuddyPiUrlRow');
+    const helpBle = document.getElementById('claudeBuddyHelpBle');
+    const helpTerminal = document.getElementById('claudeBuddyHelpTerminal');
+    const showTerminal = source === 'terminal' || source === 'both';
+    if (piUrlRow) piUrlRow.style.display = showTerminal ? '' : 'none';
+    if (helpBle) helpBle.style.display = (source === 'terminal') ? 'none' : '';
+    if (helpTerminal) helpTerminal.style.display = showTerminal ? '' : 'none';
+}
+
 function restartDisplayService() {
     return fetch('/api/services/ovbuddy/restart', {
         method: 'POST',
@@ -466,6 +477,15 @@ function loadConfiguration() {
             if (cbPasscode) {
                 cbPasscode.value = data.claude_buddy_passcode || '';
             }
+            const cbSource = document.getElementById('claude_buddy_source');
+            if (cbSource) {
+                cbSource.value = data.claude_buddy_source || 'ble';
+            }
+            const hint = document.getElementById('claudeBuddyPasscodeHint');
+            if (hint) {
+                hint.textContent = data.claude_buddy_passcode || '(none)';
+            }
+            updateClaudeBuddyModeUI();
             updateDefaultAppVisibility();
         })
         .catch(error => {
@@ -608,6 +628,7 @@ function saveConfiguration(event) {
         claude_buddy_species: parseInt(document.getElementById('claude_buddy_species')?.value, 10) || 0,
         claude_buddy_mock_ble: document.getElementById('claude_buddy_mock_ble')?.checked || false,
         claude_buddy_passcode: document.getElementById('claude_buddy_passcode')?.value ?? '',
+        claude_buddy_source: document.getElementById('claude_buddy_source')?.value || 'ble',
         stations: document.getElementById('stations').value
             .split('\n')
             .map(s => s.trim())
