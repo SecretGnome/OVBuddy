@@ -12,6 +12,8 @@ WorkingDirectory=/home/pi/ovbuddy
 ExecStartPre=/usr/bin/python3 /home/pi/ovbuddy/gpio-cleanup.py
 # Add a small delay after cleanup
 ExecStartPre=/bin/sleep 1
+# BlueZ --experimental so LE advertisements include LocalName (Claude-XXXX)
+ExecStartPre=-/usr/bin/sudo -n /bin/bash /home/pi/ovbuddy/setup-claude-ble.sh
 ExecStart=/usr/bin/python3 /home/pi/ovbuddy/launcher.py
 Restart=always
 RestartSec=10

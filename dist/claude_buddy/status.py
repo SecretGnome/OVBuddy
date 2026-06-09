@@ -17,7 +17,14 @@ def status_path(base_dir: str) -> str:
     return os.path.join(base_dir, STATUS_FILENAME)
 
 
-def write_status(base_dir: str, state: "AppState", ble_name: str = "") -> None:
+def write_status(
+    base_dir: str,
+    state: "AppState",
+    ble_name: str = "",
+    *,
+    ble_mock: bool = False,
+    ble_advertising: bool = False,
+) -> None:
     from .state import STATE_NAMES
 
     path = status_path(base_dir)
@@ -25,7 +32,9 @@ def write_status(base_dir: str, state: "AppState", ble_name: str = "") -> None:
     hb = state.heartbeat
     payload = {
         "ts": time.time(),
-        "ble_connected": bool(state.ble_connected),
+        "ble_mock": bool(ble_mock),
+        "ble_advertising": bool(ble_advertising),
+        "ble_connected": bool(state.ble_connected) and not ble_mock,
         "ble_name": ble_name or state.device_name,
         "device_name": state.device_name,
         "msg": hb.msg or "",

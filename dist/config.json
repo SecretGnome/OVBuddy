@@ -1,5 +1,5 @@
 {
-  "default_app": "OVBuddy",
+  "default_app": "ClaudeBuddy",
   "stations": ["Zürich, Seebach"],
   "lines": ["S6", "T14", "T51", "B768"],
   "refresh_interval": 20,

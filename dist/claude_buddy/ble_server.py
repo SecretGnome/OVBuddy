@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import threading
 import time
@@ -15,17 +16,55 @@ NUS_TX = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"
 
 
 def _bt_mac_suffix() -> str:
+    """Last 4 hex digits of hci0 MAC for the advertised name (e.g. Claude-507E)."""
     try:
         out = subprocess.check_output(["hciconfig", "hci0"], text=True, timeout=2)
-        for line in out.splitlines():
-            if "BD Address" in line or "Address:" in line:
-                parts = line.split()
-                mac = parts[-1].replace(":", "")
-                if len(mac) >= 4:
-                    return mac[-4:].upper()
+        match = re.search(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", out)
+        if match:
+            mac = match.group(0).replace(":", "")
+            if len(mac) >= 4:
+                return mac[-4:].upper()
     except Exception:
         pass
     return "0000"
+
+
+def _le_advertisement_count() -> int:
+    """How many LE advertisements BlueZ has active (0 if query fails)."""
+    try:
+        out = subprocess.check_output(
+            [
+                "busctl", "call", "org.bluez", "/org/bluez/hci0",
+                "org.freedesktop.DBus.Properties", "Get", "ss",
+                "org.bluez.LEAdvertisingManager1", "ActiveInstances",
+            ],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+        # e.g. 'v u 1'
+        for token in out.replace("(", " ").replace(")", " ").split():
+            if token.isdigit():
+                return int(token)
+    except Exception:
+        pass
+    return 0
+
+
+def _ensure_le_advertising() -> None:
+    """Bless/BlueZ sometimes leaves LE advertising off; enable it for discovery."""
+    for cmd in (
+        ["btmgmt", "-i", "hci0", "advertising", "on"],
+        ["sudo", "-n", "btmgmt", "-i", "hci0", "advertising", "on"],
+        ["sudo", "btmgmt", "-i", "hci0", "advertising", "on"],
+    ):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+            if r.returncode == 0:
+                return
+        except Exception:
+            continue
+    print("claude_buddy: warning: could not enable LE advertising (try: sudo btmgmt advertising on)")
 
 
 class BLEServer:
@@ -130,8 +169,20 @@ class BLEServer:
         self._server.write_request_func = write_request
         await self._server.start()
         self._loop = asyncio.get_event_loop()
-        self._set_connected(True)
-        print(f"claude_buddy: BLE advertising as {self.name}")
+        _ensure_le_advertising()
+        active = _le_advertisement_count()
+        try:
+            adv_ok = await self._server.is_advertising()
+        except Exception:
+            adv_ok = active > 0
+        if not adv_ok and active == 0:
+            print(
+                "claude_buddy: ERROR: BLE advertisement not active. "
+                "Run: sudo /home/pi/ovbuddy/setup-claude-ble.sh && sudo systemctl restart ovbuddy"
+            )
+        elif active == 0:
+            print("claude_buddy: warning: BlueZ ActiveInstances=0 (name may not appear in scans)")
+        print(f"claude_buddy: BLE advertising as {self.name} (active_instances={active})")
         try:
             while True:
                 await asyncio.sleep(1)
@@ -145,9 +196,19 @@ class BLEServer:
         if self.on_connected:
             self.on_connected(connected)
 
+    @property
+    def is_mock(self) -> bool:
+        return self._mock
+
+    def le_advertising_active(self) -> bool:
+        if self._mock:
+            return False
+        return _le_advertisement_count() > 0
+
     def _mock_loop(self):
         """Simulated heartbeats for dev without BLE hardware."""
         time.sleep(1)
+        print("claude_buddy: mock BLE (not visible on Bluetooth; enable real BLE in config)")
         self._set_connected(True)
         import json
         while True:

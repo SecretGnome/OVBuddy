@@ -37,7 +37,7 @@ class Heartbeat:
     tokens: int = 0
     tokens_today: int = 0
     prompt: Optional[Dict[str, Any]] = None
-    last_rx: float = field(default_factory=time.time)
+    last_rx: float = 0.0
 
     @classmethod
     def from_dict(cls, d: dict) -> "Heartbeat":
@@ -93,7 +93,6 @@ class AppState:
             self.base_state = PersonaState.SLEEP
             self.ble_connected = False
             return
-        self.ble_connected = True
         if hb.prompt and hb.waiting > 0:
             self.base_state = PersonaState.ATTENTION
             self.approval_mode = True

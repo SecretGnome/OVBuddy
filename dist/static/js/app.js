@@ -91,12 +91,22 @@ async function refreshClaudeBuddyStatus() {
             el.textContent = data.message || 'ClaudeBuddy display service not reporting status yet.';
             return;
         }
-        const lines = [
-            `BLE: ${data.ble_connected ? 'connected' : 'advertising / waiting'}`,
+        const lines = [];
+        if (data.ble_mock) {
+            lines.push('BLE: mock mode (not visible to Bluetooth — disable Mock BLE and restart display service)');
+        } else if (data.ble_connected) {
+            lines.push('BLE: connected to Claude Desktop');
+        } else if (data.ble_advertising) {
+            lines.push('BLE: advertising — use Claude Desktop → Developer → Hardware Buddy → Connect (not Mac System Settings)');
+            lines.push('Look for: ' + (data.ble_name || 'Claude-XXXX'));
+        } else {
+            lines.push('BLE: not advertising — on the Pi run: sudo ./setup-claude-ble.sh && sudo systemctl restart ovbuddy');
+        }
+        lines.push(
             `Name: ${data.ble_name || data.device_name || '—'}`,
             `Persona: ${data.persona || '—'}`,
             `Message: ${data.msg || '(none)'}`,
-        ];
+        );
         if (data.passkey) {
             lines.push(`Pairing PIN: ${String(data.passkey).padStart(6, '0')}`);
         }

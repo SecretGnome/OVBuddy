@@ -110,6 +110,7 @@ def run():
 
     def on_hb(hb: Heartbeat):
         state.heartbeat = hb
+        state.ble_connected = True
         state.update_persona_from_heartbeat()
         if hb.tokens > stats.tokens:
             stats.add_tokens(hb.tokens - stats.tokens)
@@ -157,7 +158,13 @@ def run():
                 last_frame = now
 
             if now - last_status >= status_interval:
-                write_status(base_dir, state, ble_name=ble.advertised_name)
+                write_status(
+                    base_dir,
+                    state,
+                    ble_name=ble.advertised_name,
+                    ble_mock=ble.is_mock,
+                    ble_advertising=ble.le_advertising_active(),
+                )
                 last_status = now
 
             if stats._dirty:

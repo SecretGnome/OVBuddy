@@ -51,9 +51,25 @@ gpio=6,19,5,26,13,21,20,16=pu
 
 ## Pairing with Claude Desktop
 
+ClaudeBuddy is a **BLE peripheral**. It will **not** show up in macOS **System Settings → Bluetooth** like a keyboard or speaker. Pair only from **Claude Desktop**:
+
 1. Claude → **Help → Troubleshooting → Enable Developer Mode**
 2. **Developer → Open Hardware Buddy…** → **Connect**
-3. Select the device advertised as `Claude-XXXX` (Pi Bluetooth MAC suffix)
+3. Select the device advertised as `Claude-XXXX` (last 4 digits of the Pi’s Bluetooth MAC, e.g. `Claude-507E`)
+
+After deploy or config changes, restart the display service: `sudo systemctl restart ovbuddy`.
+
+### Claude Desktop does not list the device
+
+1. **Web UI Live status** must say **advertising** (not “not advertising”). If not:
+   ```bash
+   sudo bash ~/ovbuddy/setup-claude-ble.sh
+   sudo systemctl restart ovbuddy
+   ```
+   (`deploy.sh` runs this automatically on full deploy.)
+2. **macOS**: System Settings → Privacy & Security → Bluetooth → allow **Claude**. If you paired before, remove old `Claude-*` / `ovbuddy` entries under Bluetooth and in Hardware Buddy → Forget, then try again.
+3. Keep the Pi **close** to the Mac; only one computer can use the buddy at a time.
+4. Developer Mode must stay enabled in Claude.
 
 See upstream [REFERENCE.md](https://github.com/anthropics/claude-buddy/blob/main/REFERENCE.md) for the wire protocol.
 

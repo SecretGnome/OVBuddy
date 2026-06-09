@@ -849,6 +849,14 @@ if [ "$DEPLOY_MAIN_ONLY" != true ]; then
         "sudo apt-get install -y bluez bluetooth pi-bluetooth 2>/dev/null; sudo systemctl enable bluetooth 2>/dev/null; sudo systemctl start bluetooth 2>/dev/null" || \
         echo -e "${YELLOW}  ⚠ Bluetooth packages may need manual install${NC}"
 
+    echo -e "${YELLOW}  Configuring BlueZ experimental mode (ClaudeBuddy LE name in adverts)...${NC}"
+    if sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" \
+        "test -f ${REMOTE_DIR}/setup-claude-ble.sh && sudo bash ${REMOTE_DIR}/setup-claude-ble.sh" 2>/dev/null; then
+        echo -e "${GREEN}  ✓ BlueZ configured for ClaudeBuddy BLE${NC}"
+    else
+        echo -e "${YELLOW}  ⚠ Could not run setup-claude-ble.sh (on Pi: sudo bash ~/ovbuddy/setup-claude-ble.sh)${NC}"
+    fi
+
     if echo "$SPI_RESULT" | grep -q "MODULE_NOT_LOADED"; then
         echo -e "${YELLOW}  ⚠ SPI kernel module not loaded - reboot required${NC}"
     fi
@@ -952,6 +960,12 @@ ${PI_USER} ALL=(ALL) NOPASSWD: /usr/bin/apt-get
 # Allow pkill commands (needed to stop stray processes)
 ${PI_USER} ALL=(ALL) NOPASSWD: /usr/bin/pkill
 ${PI_USER} ALL=(ALL) NOPASSWD: /bin/pkill
+
+# ClaudeBuddy BLE setup (bluetoothd --experimental)
+${PI_USER} ALL=(ALL) NOPASSWD: /bin/bash ${REMOTE_DIR}/setup-claude-ble.sh
+${PI_USER} ALL=(ALL) NOPASSWD: /usr/bin/bash ${REMOTE_DIR}/setup-claude-ble.sh
+${PI_USER} ALL=(ALL) NOPASSWD: /usr/bin/btmgmt *
+${PI_USER} ALL=(ALL) NOPASSWD: /usr/sbin/btmgmt *
 
 # Allow chmod commands
 ${PI_USER} ALL=(ALL) NOPASSWD: /bin/chmod
