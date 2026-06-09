@@ -10,13 +10,25 @@ from .state import Heartbeat
 
 
 class ProtocolHandler:
-    def __init__(self, on_heartbeat: Callable[[Heartbeat], None], on_send: Callable[[dict], None]):
+    def __init__(
+        self,
+        on_heartbeat: Callable[[Heartbeat], None],
+        on_send: Callable[[dict], None],
+        passcode: str = "",
+    ):
         self.on_heartbeat = on_heartbeat
         self.on_send = on_send
         self._rx_buf = ""
         self.owner_name = ""
         self.device_name = "Claude"
         self._char_xfer: Optional[Dict[str, Any]] = None
+        self._passcode = passcode
+        # No passcode configured → always authenticated (backward-compatible)
+        self._authenticated = (passcode == "")
+
+    def reset_auth(self) -> None:
+        """Reset to the initial auth state. Call when a session ends (heartbeat goes stale)."""
+        self._authenticated = (self._passcode == "")
 
     def feed_bytes(self, data: bytes):
         self._rx_buf += data.decode("utf-8", errors="replace")
@@ -34,13 +46,20 @@ class ProtocolHandler:
         if not isinstance(obj, dict):
             return
         if "total" in obj or "msg" in obj:
-            self.on_heartbeat(Heartbeat.from_dict(obj))
+            if self._authenticated:
+                self.on_heartbeat(Heartbeat.from_dict(obj))
             return
         if obj.get("evt") == "turn":
             return
         if "time" in obj and isinstance(obj["time"], list):
             return
         cmd = obj.get("cmd")
+        if cmd == "auth":
+            code = str(obj.get("code", ""))
+            ok = (self._passcode == "" or code == self._passcode)
+            self._authenticated = ok
+            self.on_send({"ack": "auth", "ok": ok, "n": 0})
+            return
         if cmd == "owner":
             self.owner_name = str(obj.get("name", ""))
             self.on_send({"ack": "owner", "ok": True, "n": 0})
@@ -72,7 +91,7 @@ class ProtocolHandler:
     def _handle_status(self, stats_data: Optional[dict] = None):
         data = {
             "name": self.device_name,
-            "sec": True,
+            "sec": self._authenticated,
             "bat": {"pct": 100, "mV": 5000, "mA": -100, "usb": True},
             "sys": {"up": int(__import__("time").time()) % 86400, "heap": 0},
         }

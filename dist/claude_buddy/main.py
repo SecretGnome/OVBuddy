@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""ClaudeBuddy main loop — LCD HAT + BLE."""
+"""ClaudeBuddy main loop — LCD HAT + BLE/Terminal."""
 
 from __future__ import annotations
 
 import json
 import os
 import sys
+import threading
 import time
+from typing import Callable, Optional
 
 # Ensure dist/ is on path when run as script
 _DIST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,6 +31,59 @@ from claude_buddy.species import species_count
 from claude_buddy.state import AppState, Heartbeat
 from claude_buddy.stats import load_stats, save_stats
 from claude_buddy.status import write_status
+
+
+class TerminalHeartbeatSource:
+    """Polls .terminal_buddy_state.json and fires on_heartbeat when new data arrives.
+
+    The file is written by the /api/terminal-buddy/heartbeat Flask endpoint each
+    time Claude Code hooks POST a session-state update from the Mac.  When the
+    file stops updating the existing Heartbeat.is_stale() logic naturally drives
+    the display back to SLEEP after 30 s.
+    """
+
+    def __init__(
+        self,
+        state_path: str,
+        on_heartbeat: Callable[[Heartbeat], None],
+        poll_interval: float = 1.0,
+    ) -> None:
+        self._path = state_path
+        self._on_heartbeat = on_heartbeat
+        self._poll_interval = poll_interval
+        self._last_ts: float = 0.0
+        self._thread: Optional[threading.Thread] = None
+        self._running = False
+
+    def start(self) -> None:
+        self._running = True
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="terminal-hb")
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running = False
+
+    def _loop(self) -> None:
+        while self._running:
+            try:
+                self._poll()
+            except Exception:
+                pass
+            time.sleep(self._poll_interval)
+
+    def _poll(self) -> None:
+        if not os.path.isfile(self._path):
+            return
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            return
+        ts = float(data.get("ts", 0.0))
+        if ts <= self._last_ts:
+            return
+        self._last_ts = ts
+        self._on_heartbeat(Heartbeat.from_dict(data))
 
 
 def _load_claude_config(base_dir: str) -> dict:
@@ -68,10 +123,23 @@ def run():
     state = AppState()
     state.device_name = str(cfg.get("claude_buddy_device_name", getattr(ovbuddy, "CLAUDE_BUDDY_DEVICE_NAME", "Claude")))
     state.species_index = int(cfg.get("claude_buddy_species", getattr(ovbuddy, "CLAUDE_BUDDY_SPECIES", 0)))
+
+    # Source mode: "ble" (default) | "terminal" | "both"
+    source_mode = str(cfg.get("claude_buddy_source", "ble")).lower().strip()
+    if source_mode not in ("ble", "terminal", "both"):
+        print(f"WARNING: Unknown claude_buddy_source {source_mode!r}, falling back to 'ble'")
+        source_mode = "ble"
+
+    use_ble = source_mode in ("ble", "both")
+    use_terminal = source_mode in ("terminal", "both")
+
     mock_ble = _parse_bool(
         cfg.get("claude_buddy_mock_ble", getattr(ovbuddy, "CLAUDE_BUDDY_MOCK_BLE", False)),
         False,
     )
+    # In terminal-only mode force BLE to mock so the BLE stack doesn't block startup
+    if source_mode == "terminal":
+        mock_ble = True
     if mock_ble:
         os.environ["CLAUDE_BUDDY_MOCK_BLE"] = "1"
 
@@ -104,6 +172,7 @@ def run():
 
     stats = load_stats(base_dir)
     outbound: list[dict] = []
+    passcode = str(cfg.get("claude_buddy_passcode", getattr(ovbuddy, "CLAUDE_BUDDY_PASSCODE", "")))
 
     def on_send(obj: dict):
         outbound.append(obj)
@@ -111,11 +180,12 @@ def run():
     def on_hb(hb: Heartbeat):
         state.heartbeat = hb
         state.ble_connected = True
+        state.ble_secure = protocol._authenticated
         state.update_persona_from_heartbeat()
         if hb.tokens > stats.tokens:
             stats.add_tokens(hb.tokens - stats.tokens)
 
-    protocol = ProtocolHandler(on_heartbeat=on_hb, on_send=on_send)
+    protocol = ProtocolHandler(on_heartbeat=on_hb, on_send=on_send, passcode=passcode)
 
     def on_ble_rx(data: bytes):
         protocol.feed_bytes(data)
@@ -126,7 +196,16 @@ def run():
         on_connected=lambda c: setattr(state, "ble_connected", c),
         mock_ble=mock_ble,
     )
-    ble.start()
+    # In terminal-only mode the BLE stack is not needed — skip start() entirely
+    # so the mock loop doesn't pollute the display with "mock: idle" heartbeats.
+    if use_ble:
+        ble.start()
+
+    terminal_source: Optional[TerminalHeartbeatSource] = None
+    if use_terminal:
+        state_path = os.path.join(base_dir, ".terminal_buddy_state.json")
+        terminal_source = TerminalHeartbeatSource(state_path, on_hb)
+        terminal_source.start()
 
     hat_pins = cfg.get("claude_buddy_input") if isinstance(cfg.get("claude_buddy_input"), dict) else None
     inputs = LCDHatInput(base_dir, pins=hat_pins)
@@ -135,7 +214,7 @@ def run():
     frame_interval = 1.0 / fps
     status_interval = 2.0
     last_status = 0.0
-    print(f"ClaudeBuddy started ({display.name}, {fps} FPS, mock_ble={mock_ble})")
+    print(f"ClaudeBuddy started ({display.name}, {fps} FPS, source={source_mode}, mock_ble={mock_ble})")
 
     try:
         last_frame = 0.0
@@ -149,7 +228,12 @@ def run():
 
             now = time.time()
             state.tick += 1
+            was_connected = state.ble_connected
             state.update_persona_from_heartbeat()
+            # Heartbeat went stale → session ended; reset auth for next connection
+            if was_connected and not state.ble_connected:
+                protocol.reset_auth()
+                state.ble_secure = False
 
             if now - last_frame >= frame_interval:
                 if not state.screen_off:
@@ -158,12 +242,20 @@ def run():
                 last_frame = now
 
             if now - last_status >= status_interval:
+                if use_terminal and not use_ble:
+                    status_ble_name = "terminal"
+                    status_ble_mock = False
+                    status_ble_adv = False
+                else:
+                    status_ble_name = ble.advertised_name
+                    status_ble_mock = ble.is_mock
+                    status_ble_adv = ble.le_advertising_active()
                 write_status(
                     base_dir,
                     state,
-                    ble_name=ble.advertised_name,
-                    ble_mock=ble.is_mock,
-                    ble_advertising=ble.le_advertising_active(),
+                    ble_name=status_ble_name,
+                    ble_mock=status_ble_mock,
+                    ble_advertising=status_ble_adv,
                 )
                 last_status = now
 
@@ -175,6 +267,8 @@ def run():
         print("\nClaudeBuddy stopping...")
     finally:
         inputs.close()
+        if terminal_source is not None:
+            terminal_source.stop()
         ble.stop()
         try:
             display.sleep()

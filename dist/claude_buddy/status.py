@@ -35,6 +35,7 @@ def write_status(
         "ble_mock": bool(ble_mock),
         "ble_advertising": bool(ble_advertising),
         "ble_connected": bool(state.ble_connected) and not ble_mock,
+        "ble_secure": bool(state.ble_secure),
         "ble_name": ble_name or state.device_name,
         "device_name": state.device_name,
         "msg": hb.msg or "",

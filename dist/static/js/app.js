@@ -95,7 +95,8 @@ async function refreshClaudeBuddyStatus() {
         if (data.ble_mock) {
             lines.push('BLE: mock mode (not visible to Bluetooth — disable Mock BLE and restart display service)');
         } else if (data.ble_connected) {
-            lines.push('BLE: connected to Claude Desktop');
+            const secTag = data.ble_secure ? ' 🔒 authenticated' : '';
+            lines.push(`BLE: connected to Claude Desktop${secTag}`);
         } else if (data.ble_advertising) {
             lines.push('BLE: advertising — use Claude Desktop → Developer → Hardware Buddy → Connect (not Mac System Settings)');
             lines.push('Look for: ' + (data.ble_name || 'Claude-XXXX'));
@@ -461,6 +462,10 @@ function loadConfiguration() {
             if (cbMock) {
                 cbMock.checked = !!data.claude_buddy_mock_ble;
             }
+            const cbPasscode = document.getElementById('claude_buddy_passcode');
+            if (cbPasscode) {
+                cbPasscode.value = data.claude_buddy_passcode || '';
+            }
             updateDefaultAppVisibility();
         })
         .catch(error => {
@@ -602,6 +607,7 @@ function saveConfiguration(event) {
         claude_buddy_device_name: document.getElementById('claude_buddy_device_name')?.value || 'Claude',
         claude_buddy_species: parseInt(document.getElementById('claude_buddy_species')?.value, 10) || 0,
         claude_buddy_mock_ble: document.getElementById('claude_buddy_mock_ble')?.checked || false,
+        claude_buddy_passcode: document.getElementById('claude_buddy_passcode')?.value ?? '',
         stations: document.getElementById('stations').value
             .split('\n')
             .map(s => s.trim())

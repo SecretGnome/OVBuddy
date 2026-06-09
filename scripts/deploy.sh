@@ -1364,6 +1364,22 @@ if [ -f "$DIST_DIR/install-all-services.sh" ]; then
 fi
 
 echo ""
+echo -e "${YELLOW}Checking Mac-side Terminal Buddy dependencies...${NC}"
+
+# bleak is required by tools/mac-bridge/bridge.py (BLE bridge for Claude Code)
+if ! python3 -c "import bleak" 2>/dev/null; then
+    echo -e "${YELLOW}  Installing bleak (BLE bridge for Claude Code terminal)...${NC}"
+    if python3 -m pip install --user bleak 2>/dev/null || python3 -m pip install bleak 2>/dev/null; then
+        echo -e "${GREEN}  ✓ bleak installed${NC}"
+    else
+        echo -e "${YELLOW}  ⚠ Could not install bleak automatically${NC}"
+        echo -e "${YELLOW}    Install manually: pip3 install bleak${NC}"
+    fi
+else
+    echo -e "${GREEN}  ✓ bleak already installed${NC}"
+fi
+
+echo ""
 echo -e "${GREEN}Deployment complete!${NC}"
 
 # Reboot if requested

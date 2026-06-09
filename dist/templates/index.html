@@ -129,6 +129,10 @@
                                             Mock BLE (UI test without Claude Desktop) <span class="help-icon" title="Requires display service restart">ⓘ</span>
                                         </label>
                                     </div>
+                                    <div class="form-group span-2">
+                                        <label for="claude_buddy_passcode">Passcode <span class="help-icon" title="Optional shared secret. Set the same value as CLAUDE_BUDDY_PASSCODE in your Mac .env. Leave empty to accept all connections.">ⓘ</span></label>
+                                        <input type="text" id="claude_buddy_passcode" name="claude_buddy_passcode" placeholder="Leave empty to accept all" autocomplete="off">
+                                    </div>
                                 </div>
                                 <div class="help-text" data-app-mode="claude">
                                     Pairing uses Claude Desktop (no API key on the Pi): Help → Troubleshooting → Enable Developer Mode → Developer → Open Hardware Buddy → Connect → choose <strong>Claude-XXXX</strong>.

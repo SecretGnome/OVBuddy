@@ -417,6 +417,9 @@ DEFAULT_CONFIG = {
     "claude_buddy_device_name": "Claude",
     "claude_buddy_species": 0,
     "claude_buddy_mock_ble": False,
+    "claude_buddy_source": "ble",
+    "claude_buddy_pi_url": "http://ovbuddy.local:8080",
+    "claude_buddy_passcode": "",
 }
 
 # Keys managed outside the main save dict but preserved in config.json
@@ -425,6 +428,9 @@ CONFIG_EXTRA_KEYS = (
     "claude_buddy_device_name",
     "claude_buddy_species",
     "claude_buddy_mock_ble",
+    "claude_buddy_source",
+    "claude_buddy_pi_url",
+    "claude_buddy_passcode",
     "claude_buddy_input",
     "config_display_duration",
 )
@@ -526,6 +532,9 @@ DEFAULT_APP = DEFAULT_CONFIG["default_app"]
 CLAUDE_BUDDY_DEVICE_NAME = DEFAULT_CONFIG["claude_buddy_device_name"]
 CLAUDE_BUDDY_SPECIES = DEFAULT_CONFIG["claude_buddy_species"]
 CLAUDE_BUDDY_MOCK_BLE = DEFAULT_CONFIG["claude_buddy_mock_ble"]
+CLAUDE_BUDDY_SOURCE = DEFAULT_CONFIG["claude_buddy_source"]
+CLAUDE_BUDDY_PI_URL = DEFAULT_CONFIG["claude_buddy_pi_url"]
+CLAUDE_BUDDY_PASSCODE = DEFAULT_CONFIG["claude_buddy_passcode"]
 CONFIG_EXTRA = {}
 
 # Display constants (not configurable via web)
@@ -678,7 +687,7 @@ def _apply_default_config():
     global INVERTED, MAX_DEPARTURES, DISPLAY_TYPE, DISPLAY_ORIENTATION, FLIP_DISPLAY, REFRESH_MODE, USE_PARTIAL_REFRESH, DEPARTURE_LAYOUT, DESTINATION_SCROLL, FORCE_SCROLL, SCROLL_SPEED_FACTOR, LCD_REFRESH_RATE, EINK_PARTIAL_INTERVAL, UPDATE_REPOSITORY_URL, AUTO_UPDATE
     global AP_FALLBACK_ENABLED, AP_SSID, AP_PASSWORD, DISPLAY_AP_PASSWORD
     global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
-    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CLAUDE_BUDDY_SOURCE, CLAUDE_BUDDY_PI_URL, CLAUDE_BUDDY_PASSCODE, CONFIG_EXTRA
 
     STATIONS = DEFAULT_CONFIG["stations"]
     LINES = DEFAULT_CONFIG["lines"]
@@ -712,11 +721,14 @@ def _apply_default_config():
     CLAUDE_BUDDY_DEVICE_NAME = DEFAULT_CONFIG["claude_buddy_device_name"]
     CLAUDE_BUDDY_SPECIES = DEFAULT_CONFIG["claude_buddy_species"]
     CLAUDE_BUDDY_MOCK_BLE = DEFAULT_CONFIG["claude_buddy_mock_ble"]
+    CLAUDE_BUDDY_SOURCE = DEFAULT_CONFIG["claude_buddy_source"]
+    CLAUDE_BUDDY_PI_URL = DEFAULT_CONFIG["claude_buddy_pi_url"]
+    CLAUDE_BUDDY_PASSCODE = DEFAULT_CONFIG["claude_buddy_passcode"]
     CONFIG_EXTRA = {}
 
 def _load_config_extras(config: dict):
     """Load keys preserved in config.json beyond the core OVBuddy fields."""
-    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CLAUDE_BUDDY_SOURCE, CLAUDE_BUDDY_PI_URL, CLAUDE_BUDDY_PASSCODE, CONFIG_EXTRA
     DEFAULT_APP = _normalize_default_app(config.get("default_app", DEFAULT_CONFIG["default_app"]))
     CLAUDE_BUDDY_DEVICE_NAME = str(config.get("claude_buddy_device_name", DEFAULT_CONFIG["claude_buddy_device_name"]))
     try:
@@ -727,6 +739,9 @@ def _load_config_extras(config: dict):
         config.get("claude_buddy_mock_ble", DEFAULT_CONFIG["claude_buddy_mock_ble"]),
         DEFAULT_CONFIG["claude_buddy_mock_ble"],
     )
+    CLAUDE_BUDDY_SOURCE = str(config.get("claude_buddy_source", DEFAULT_CONFIG["claude_buddy_source"]))
+    CLAUDE_BUDDY_PI_URL = str(config.get("claude_buddy_pi_url", DEFAULT_CONFIG["claude_buddy_pi_url"]))
+    CLAUDE_BUDDY_PASSCODE = str(config.get("claude_buddy_passcode", DEFAULT_CONFIG["claude_buddy_passcode"]))
     CONFIG_EXTRA = {}
     for k, v in config.items():
         if k not in CONFIG_EXTRA_KEYS and k not in (
@@ -751,7 +766,7 @@ def load_config(force: bool = False):
     global INVERTED, MAX_DEPARTURES, DISPLAY_TYPE, DISPLAY_ORIENTATION, FLIP_DISPLAY, REFRESH_MODE, USE_PARTIAL_REFRESH, DEPARTURE_LAYOUT, DESTINATION_SCROLL, FORCE_SCROLL, SCROLL_SPEED_FACTOR, LCD_REFRESH_RATE, EINK_PARTIAL_INTERVAL, UPDATE_REPOSITORY_URL, AUTO_UPDATE
     global AP_FALLBACK_ENABLED, AP_SSID, AP_PASSWORD, DISPLAY_AP_PASSWORD
     global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
-    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CLAUDE_BUDDY_SOURCE, CLAUDE_BUDDY_PI_URL, CLAUDE_BUDDY_PASSCODE, CONFIG_EXTRA
     global CONFIG_LAST_MODIFIED
 
     # Always load web settings first so module flags take effect.
@@ -895,6 +910,9 @@ def save_config():
             "claude_buddy_device_name": CLAUDE_BUDDY_DEVICE_NAME,
             "claude_buddy_species": CLAUDE_BUDDY_SPECIES,
             "claude_buddy_mock_ble": CLAUDE_BUDDY_MOCK_BLE,
+            "claude_buddy_source": CLAUDE_BUDDY_SOURCE,
+            "claude_buddy_pi_url": CLAUDE_BUDDY_PI_URL,
+            "claude_buddy_passcode": CLAUDE_BUDDY_PASSCODE,
         }
         if isinstance(CONFIG_EXTRA.get("claude_buddy_input"), dict):
             config["claude_buddy_input"] = CONFIG_EXTRA["claude_buddy_input"]
@@ -952,6 +970,9 @@ def get_config_dict():
             "claude_buddy_device_name": CLAUDE_BUDDY_DEVICE_NAME,
             "claude_buddy_species": CLAUDE_BUDDY_SPECIES,
             "claude_buddy_mock_ble": CLAUDE_BUDDY_MOCK_BLE,
+            "claude_buddy_source": CLAUDE_BUDDY_SOURCE,
+            "claude_buddy_pi_url": CLAUDE_BUDDY_PI_URL,
+            "claude_buddy_passcode": CLAUDE_BUDDY_PASSCODE,
         }
         if isinstance(CONFIG_EXTRA.get("claude_buddy_input"), dict):
             d["claude_buddy_input"] = CONFIG_EXTRA["claude_buddy_input"]
@@ -964,8 +985,8 @@ def update_config(new_config):
     global INVERTED, MAX_DEPARTURES, DISPLAY_TYPE, DISPLAY_ORIENTATION, FLIP_DISPLAY, REFRESH_MODE, USE_PARTIAL_REFRESH, DEPARTURE_LAYOUT, DESTINATION_SCROLL, FORCE_SCROLL, SCROLL_SPEED_FACTOR, LCD_REFRESH_RATE, EINK_PARTIAL_INTERVAL, UPDATE_REPOSITORY_URL, AUTO_UPDATE
     global AP_FALLBACK_ENABLED, AP_SSID, AP_PASSWORD, DISPLAY_AP_PASSWORD
     global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
-    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CONFIG_EXTRA
-    
+    global DEFAULT_APP, CLAUDE_BUDDY_DEVICE_NAME, CLAUDE_BUDDY_SPECIES, CLAUDE_BUDDY_MOCK_BLE, CLAUDE_BUDDY_SOURCE, CLAUDE_BUDDY_PI_URL, CLAUDE_BUDDY_PASSCODE, CONFIG_EXTRA
+
     with CONFIG_LOCK:
         load_web_settings()
         if not _is_module_enabled("config_json"):
@@ -991,6 +1012,12 @@ def update_config(new_config):
                 new_config["claude_buddy_mock_ble"],
                 CLAUDE_BUDDY_MOCK_BLE,
             )
+        if "claude_buddy_source" in new_config:
+            CLAUDE_BUDDY_SOURCE = str(new_config["claude_buddy_source"])
+        if "claude_buddy_pi_url" in new_config:
+            CLAUDE_BUDDY_PI_URL = str(new_config["claude_buddy_pi_url"])
+        if "claude_buddy_passcode" in new_config:
+            CLAUDE_BUDDY_PASSCODE = str(new_config["claude_buddy_passcode"])
         if "claude_buddy_input" in new_config and isinstance(new_config["claude_buddy_input"], dict):
             CONFIG_EXTRA["claude_buddy_input"] = new_config["claude_buddy_input"]
 
@@ -4714,6 +4741,27 @@ if FLASK_AVAILABLE:
         try:
             from claude_buddy.species import SPECIES, species_count
             return jsonify({"count": species_count(), "names": list(SPECIES)})
+        except Exception as e:
+            return jsonify({"success": False, "error": str(e)}), 500
+
+    @app.route('/api/terminal-buddy/heartbeat', methods=['POST'])
+    def terminal_buddy_heartbeat():
+        """Receive a heartbeat from Claude Code terminal hooks and persist it for the display process."""
+        try:
+            expected = CLAUDE_BUDDY_PASSCODE
+            if expected:
+                provided = request.headers.get("X-Claude-Buddy-Passcode", "")
+                if provided != expected:
+                    return jsonify({"success": False, "error": "Unauthorized"}), 403
+            data = request.get_json(force=True) or {}
+            allowed_keys = {"total", "running", "waiting", "msg", "entries", "tokens", "tokens_today", "prompt"}
+            heartbeat = {k: data[k] for k in allowed_keys if k in data}
+            heartbeat["ts"] = time.time()
+            script_dir = os.path.dirname(os.path.abspath(__file__))
+            state_path = os.path.join(script_dir, ".terminal_buddy_state.json")
+            with open(state_path, "w", encoding="utf-8") as f:
+                json.dump(heartbeat, f)
+            return jsonify({"success": True})
         except Exception as e:
             return jsonify({"success": False, "error": str(e)}), 500
 
