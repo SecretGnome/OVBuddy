@@ -1,0 +1,4 @@
+---
+alwaysApply: true
+---
+Make sure keep the documentation (mostly Markdown files) organized within the /doc folder, except for one root README.md that may link to other markdown files.

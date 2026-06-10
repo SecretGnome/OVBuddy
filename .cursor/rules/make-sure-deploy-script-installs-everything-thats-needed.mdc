@@ -1,0 +1,4 @@
+---
+alwaysApply: true
+---
+Make sure to integrate any required set-up into the deploy.sh script and the github remote update workflow/pipeline.
