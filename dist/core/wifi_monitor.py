@@ -23,6 +23,9 @@ import signal
 import logging
 from pathlib import Path
 
+# Add dist/ root to sys.path when run as a standalone script
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 # Configuration
 CONFIG_FILE = "/home/pi/ovbuddy/config.json"
 FORCE_AP_FLAG = "/var/lib/ovbuddy-force-ap"  # Flag file to force AP mode on boot

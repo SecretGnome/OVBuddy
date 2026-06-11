@@ -4,7 +4,7 @@
 # Reads credentials from .env file
 # Deploys all files from the dist/ folder
 # Usage: ./scripts/deploy.sh [-main] [-reboot] [-skip-deploy] [-f|--file FILE]
-#   -main        : deploy only ovbuddy.py
+#   -main        : deploy only ov_buddy/main.py (plus ov_buddy/ and claude_buddy/)
 #   -reboot      : reboot device after deployment and check service status
 #   -skip-deploy : skip file deployment, but continue with Python deps and rest of setup
 #   -f|--file FILE: deploy a single file (relative to dist/), preserves directory structure
@@ -87,6 +87,7 @@ done
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
 NC='\033[0m' # No Color
 
 # Check if .env file exists
@@ -307,22 +308,19 @@ else
 
     # Copy files to Raspberry Pi
     if [ "$DEPLOY_MAIN_ONLY" == true ]; then
-    echo "Deploying only ovbuddy.py..."
-    if [ ! -f "$DIST_DIR/ovbuddy.py" ]; then
-        echo -e "${RED}Error: $DIST_DIR/ovbuddy.py not found!${NC}"
+    echo "Deploying only ov_buddy/main.py..."
+    if [ ! -f "$DIST_DIR/ov_buddy/main.py" ]; then
+        echo -e "${RED}Error: $DIST_DIR/ov_buddy/main.py not found!${NC}"
         exit 1
     fi
-    echo "  → ovbuddy.py"
-    sshpass -p "$PI_PASSWORD" scp $SCP_OPTS "$DIST_DIR/ovbuddy.py" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
-    
-    # Safety: ensure web UI assets exist (templates + static). This prevents empty/missing templates when iterating with -main.
-    if [ -d "$DIST_DIR/templates" ]; then
-        echo "  → templates/ (directory)"
-        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/templates" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
-    fi
-    if [ -d "$DIST_DIR/static" ]; then
-        echo "  → static/ (directory)"
-        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/static" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
+    echo "  → ov_buddy/main.py"
+    sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "mkdir -p ${REMOTE_DIR}/ov_buddy"
+    sshpass -p "$PI_PASSWORD" scp $SCP_OPTS "$DIST_DIR/ov_buddy/main.py" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/ov_buddy/"
+
+    # Safety: ensure web UI assets and packages exist.
+    if [ -d "$DIST_DIR/ov_buddy" ]; then
+        echo "  → ov_buddy/ (directory)"
+        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/ov_buddy" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
     fi
     if [ -d "$DIST_DIR/pi-tools" ]; then
         echo "  → pi-tools/ (directory)"
@@ -333,9 +331,9 @@ else
         sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/claude_buddy" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
     fi
 
-    echo -e "${GREEN}ovbuddy.py deployed successfully!${NC}"
+    echo -e "${GREEN}ov_buddy/main.py deployed successfully!${NC}"
     echo ""
-    echo "Note: -main deploys ovbuddy.py plus web UI assets (templates/static/claude_buddy). To deploy everything, run without -main."
+    echo "Note: -main deploys ov_buddy/ plus claude_buddy/. To deploy everything, run without -main."
 else
     echo "Copying files from $DIST_DIR/ folder..."
     
@@ -1110,6 +1108,45 @@ else
     fi
 fi
 
+# Configure WiFi credentials on the Pi (only when WIFI_SSID is defined in .env)
+if [ -n "${WIFI_SSID:-}" ]; then
+    echo ""
+    echo -e "${YELLOW}Configuring WiFi credentials for '${WIFI_SSID}'...${NC}"
+
+    # Use base64 to safely transport credentials with any special characters
+    B64_SSID=$(printf '%s' "$WIFI_SSID" | base64)
+    B64_PASS=$(printf '%s' "${WIFI_PASSWORD:-}" | base64)
+    B64_COUNTRY=$(printf '%s' "${WIFI_COUNTRY:-}" | base64)
+
+    WIFI_CFG=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "
+        SSID=\$(printf '%s' '$B64_SSID' | base64 -d)
+        PASS=\$(printf '%s' '$B64_PASS' | base64 -d)
+        COUNTRY=\$(printf '%s' '$B64_COUNTRY' | base64 -d)
+        if command -v nmcli >/dev/null 2>&1; then
+            if nmcli -t -f NAME con show 2>/dev/null | grep -qFx \"\$SSID\"; then
+                nmcli con modify \"\$SSID\" wifi-sec.psk \"\$PASS\" 2>/dev/null && echo OK_UPDATED || echo FAIL
+            else
+                nmcli con add type wifi ifname wlan0 con-name \"\$SSID\" ssid \"\$SSID\" \
+                    wifi-sec.key-mgmt wpa-psk wifi-sec.psk \"\$PASS\" \
+                    connection.autoconnect yes 2>/dev/null && echo OK_ADDED || echo FAIL
+            fi
+            [ -n \"\$COUNTRY\" ] && sudo -n raspi-config nonint do_wifi_country \"\$COUNTRY\" 2>/dev/null || true
+        else
+            echo NO_NMCLI
+        fi
+    " 2>&1)
+
+    if echo "$WIFI_CFG" | grep -q "OK_ADDED"; then
+        echo -e "${GREEN}  ✓ WiFi connection added for '${WIFI_SSID}'${NC}"
+    elif echo "$WIFI_CFG" | grep -q "OK_UPDATED"; then
+        echo -e "${GREEN}  ✓ WiFi credentials updated for '${WIFI_SSID}'${NC}"
+    elif echo "$WIFI_CFG" | grep -q "NO_NMCLI"; then
+        echo -e "${YELLOW}  ⚠ nmcli not available; WiFi credentials not configured${NC}"
+    else
+        echo -e "${YELLOW}  ⚠ Could not configure WiFi for '${WIFI_SSID}'${NC}"
+    fi
+fi
+
 # Fix Bonjour/mDNS setup (always run, regardless of PI_HOST format or deployment type)
 echo ""
 echo -e "${YELLOW}Fixing Bonjour/mDNS setup...${NC}"
@@ -1489,5 +1526,5 @@ else
     echo "Or to run manually:"
     echo "  ssh ${PI_USER}@${PI_SSH_HOST}"
     echo "  cd ${REMOTE_DIR}"
-    echo "  python3 ovbuddy.py"
+    echo "  python3 launcher.py"
 fi

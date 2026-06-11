@@ -24,7 +24,7 @@ def _get_terminal_helpers():
     global _terminal_helpers
     if _terminal_helpers is None:
         try:
-            import ovbuddy as ov
+            import ov_buddy.main as ov
             _terminal_helpers = {
                 "enabled": ov._terminal_enabled,
                 "home_clear": ov._term_home_clear,
@@ -298,6 +298,7 @@ def init_hardware_lcd(
     splash_subtitle: str = "",
     max_retries: int = 5,
     retry_delay: float = 2.0,
+    orient_fn=None,
 ) -> bool:
     """Clear LCD and show a black splash; retry on GPIO/SPI busy errors."""
     if not isinstance(display, HardwareLCDBackend):
@@ -315,6 +316,8 @@ def init_hardware_lcd(
                 title=splash_title,
                 subtitle=splash_subtitle,
             )
+            if orient_fn is not None:
+                splash = orient_fn(splash)
             display.show_pil(splash, inverted=inverted)
             print(f"LCD initialized (splash: {splash_title})")
             return True
@@ -347,7 +350,7 @@ def create_display_backend(
     lcd_available: bool = False,
 ):
     """Create display backend for the given output mode."""
-    script_dir = script_dir or os.path.dirname(os.path.abspath(__file__))
+    script_dir = script_dir or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     mode = (output_mode or "hardware").strip().lower()
 
     if mode == "terminal":
@@ -404,7 +407,7 @@ def create_display_backend(
         print("Warning: EPD driver not available; using terminal backend.")
         return TerminalDisplayBackend()
     try:
-        import epd2in13_V4
+        from . import epd2in13_V4
         epd = epd2in13_V4.EPD()
         return HardwareEinkBackend(epd)
     except Exception as e:

@@ -153,7 +153,8 @@
                                     Pairing uses Claude Desktop (no API key on the Pi): Help → Troubleshooting → Enable Developer Mode → Developer → Open Hardware Buddy → Connect → choose <strong>Claude-XXXX</strong>.
                                 </div>
                                 <div id="claudeBuddyHelpTerminal" class="help-text" style="display: none;">
-                                    Terminal mode: install the Mac-side hooks with <code>install-terminal-buddy-standalone.sh</code>, then set <code>CLAUDE_BUDDY_PI_URL</code> (and optionally <code>CLAUDE_BUDDY_PASSCODE</code>) in your Mac <code>.env</code>.
+                                    Terminal mode: download and run the Mac-side installer, then set <code>CLAUDE_BUDDY_PI_URL</code> (and optionally <code>CLAUDE_BUDDY_PASSCODE</code>) in your Mac <code>.env</code>.<br>
+                                    <a href="/download/install-terminal-buddy.sh" download="install-terminal-buddy.sh" style="display: inline-block; margin-top: 0.4rem; padding: 0.25rem 0.6rem; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.3); border-radius: 3px; text-decoration: none; font-family: monospace; font-size: 0.85em;">&#x2193; install-terminal-buddy.sh</a>
                                 </div>
                                 <div id="claudeBuddyStatusPanel" class="config-section" style="margin-top: 1rem; padding: 0.75rem; background: rgba(0,0,0,0.15); border-radius: 4px;" data-app-mode="claude">
                                     <h4 style="margin: 0 0 0.5rem 0;">Live status</h4>
@@ -232,11 +233,11 @@
                                     </select>
                                 </div>
                                 
-                                <div class="form-group" data-app-mode="ovbuddy">
-                                    <label for="display_orientation">Orientation <span class="help-icon" title="Choose orientation by where the ports are located">ⓘ</span></label>
+                                <div class="form-group">
+                                    <label for="display_orientation">Orientation <span class="help-icon" title="Choose orientation by where the ports/USB ports are located on the Pi relative to you">ⓘ</span></label>
                                     <select id="display_orientation" name="display_orientation">
                                         <option value="bottom">Bottom (default)</option>
-                                        <option value="top">Top</option>
+                                        <option value="top">Top (flip 180°)</option>
                                         <option value="left">Left (90° CW)</option>
                                         <option value="right">Right (90° CCW)</option>
                                     </select>

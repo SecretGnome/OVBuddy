@@ -50,7 +50,7 @@ echo "Python3 path: $PYTHON_PATH"
 
 echo ""
 echo "=== Checking if script exists ==="
-SCRIPT_PATH="/home/pi/ovbuddy/ovbuddy.py"
+SCRIPT_PATH="/home/pi/ovbuddy/launcher.py"
 if [ -f "$SCRIPT_PATH" ]; then
     echo "✓ Script exists at $SCRIPT_PATH"
 else
@@ -61,7 +61,7 @@ echo ""
 echo "=== Testing script manually ==="
 echo "You can test the script manually with:"
 echo "  cd /home/pi/ovbuddy"
-echo "  python3 ovbuddy.py"
+echo "  python3 launcher.py"
 
 
 

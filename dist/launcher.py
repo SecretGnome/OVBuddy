@@ -43,7 +43,7 @@ def main():
     if dist not in sys.path:
         sys.path.insert(0, dist)
 
-    import ovbuddy
+    import ov_buddy.main as ovbuddy
 
     os.environ["OVBUDDY_DEFER_UPDATE_CHECK"] = "1"
 

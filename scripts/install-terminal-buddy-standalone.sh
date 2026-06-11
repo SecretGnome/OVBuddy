@@ -5,21 +5,17 @@
 # No other files needed — everything is embedded in this script.
 #
 # Usage:
-#   bash install-terminal-buddy-standalone.sh [TARGET_PROJECT_DIR]
+#   bash install-terminal-buddy-standalone.sh          # global install (default)
+#   bash install-terminal-buddy-standalone.sh --project [DIR]  # also add to a project
 #
-#   TARGET_PROJECT_DIR  The project where you use Claude Code.
-#                       Defaults to the current directory.
+# What it installs (global — works across all your Claude Code projects):
+#   ~/.claude-buddy/bridge.py          BLE bridge MCP server (Claude Desktop parity)
+#   ~/.claude-buddy/terminal_buddy.py  HTTP hook (lightweight, no BLE needed)
+#   ~/.claude.json                     mcpServers.buddy → bridge.py (global MCP)
+#   ~/.claude/settings.json            hooks → terminal_buddy.py (global hooks)
 #
-# What it installs:
-#   Option A — BLE bridge (full parity with Claude Desktop):
-#     ~/.claude-buddy/bridge.py        MCP server Claude Code spawns automatically.
-#     Connects to the Pi over BLE and forwards session state + approve/deny.
-#     Requires: pip3 install bleak   (done automatically below)
-#
-#   Option B — HTTP hooks (lightweight fallback, no BLE):
-#     <project>/.claude/hooks/terminal_buddy.py
-#     <project>/.claude/settings.json   (hooks + MCP server config merged in)
-#     Uses only Python stdlib. Sends heartbeats to the Pi over WiFi (HTTP).
+#   With --project DIR: also writes an empty .claude/settings.json stub there
+#   (no-op if the project already has settings).
 #
 # Requirements: Python 3.8+, pip3
 
@@ -29,20 +25,35 @@ set -e
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
 BLUE='\033[0;34m'; BOLD='\033[1m'; NC='\033[0m'
 
-# ── Target project ────────────────────────────────────────────────────────────
-TARGET_DIR="${1:-$(pwd)}"
-mkdir -p "$TARGET_DIR"
-TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
+# ── Args ──────────────────────────────────────────────────────────────────────
+PROJECT_DIR=""
+i=1
+while [ $i -le $# ]; do
+    arg="${!i}"
+    if [ "$arg" = "--project" ]; then
+        i=$((i+1))
+        PROJECT_DIR="${!i:-$(pwd)}"
+    elif [ "$arg" != "" ] && [ "${arg:0:2}" != "--" ]; then
+        # Legacy positional arg: treat as project dir
+        PROJECT_DIR="$arg"
+    fi
+    i=$((i+1))
+done
+
+BUDDY_HOME="$HOME/.claude-buddy"
+CLAUDE_DIR="$HOME/.claude"
+GLOBAL_SETTINGS="$CLAUDE_DIR/settings.json"
+GLOBAL_MCP="$HOME/.claude.json"
 
 echo ""
-echo -e "${BOLD}Terminal Buddy — standalone installer${NC}"
+echo -e "${BOLD}Terminal Buddy — global installer${NC}"
 echo -e "────────────────────────────────────────────────────"
-echo -e "  Target project: ${BLUE}${TARGET_DIR}${NC}"
+echo -e "  Install location: ${BLUE}${BUDDY_HOME}${NC}"
+[ -n "$PROJECT_DIR" ] && echo -e "  Project dir:      ${BLUE}${PROJECT_DIR}${NC}"
 echo ""
 
 # ── Step 1: write bridge.py ───────────────────────────────────────────────────
-echo -e "${YELLOW}[1/4] Installing BLE bridge to ~/.claude-buddy/bridge.py ...${NC}"
-BUDDY_HOME="$HOME/.claude-buddy"
+echo -e "${YELLOW}[1/4] Installing BLE bridge → ${BUDDY_HOME}/bridge.py ...${NC}"
 mkdir -p "$BUDDY_HOME"
 
 cat > "$BUDDY_HOME/bridge.py" << 'CLAUDE_BUDDY_BRIDGE_PY'
@@ -61,7 +72,7 @@ Desktop would send — so the Pi firmware works unchanged.
 
 Usage:
     claude --mcp-server buddy:python3 bridge.py
-    or add to ~/.config/claude/mcp_servers.json (see README)
+    or add to ~/.claude.json mcpServers (see README)
 """
 
 import asyncio
@@ -87,8 +98,8 @@ def _load_passcode() -> Optional[str]:
     val = os.environ.get("CLAUDE_BUDDY_PASSCODE")
     if val is not None:
         return val
-    # Try .env next to this script, then cwd
-    for base in (Path(__file__).parent, Path.cwd()):
+    # Try ~/.claude-buddy/.env then ~/.env
+    for base in (Path(__file__).parent, Path.home()):
         env_file = base / ".env"
         if env_file.is_file():
             try:
@@ -179,13 +190,11 @@ class BLELink:
 
     async def _handle_device_msg(self, msg: dict):
         """Handle messages arriving from the Pi (button presses, acks, status)."""
-        # Auth ack
         if msg.get("ack") == "auth":
             if self._auth_future and not self._auth_future.done():
                 self._auth_future.set_result(bool(msg.get("ok", False)))
             return
 
-        # Permission decision from button press
         if msg.get("cmd") == "permission":
             req_id   = msg.get("id")
             decision = msg.get("decision")  # "once" or "deny"
@@ -195,7 +204,6 @@ class BLELink:
                 log.info("Permission decision from device: %s → %s", req_id, decision)
             return
 
-        # Status poll
         if msg.get("cmd") == "status":
             await self.send({
                 "ack": "status", "ok": True,
@@ -208,7 +216,6 @@ class BLELink:
             })
             return
 
-        # Generic ack — nothing needed
         if "ack" in msg:
             log.debug("Ack: %s ok=%s", msg.get("ack"), msg.get("ok"))
 
@@ -219,12 +226,10 @@ class BLELink:
         self._connected = True
         log.info("Connected to %s", address)
 
-        # Time sync on connect
         now = int(time.time())
         tz_offset = -time.timezone  # seconds east of UTC
         await self.send({"time": [now, tz_offset]})
 
-        # Auth handshake (only when passcode is configured)
         if self._passcode is not None:
             loop = asyncio.get_event_loop()
             self._auth_future = loop.create_future()
@@ -237,7 +242,6 @@ class BLELink:
                     raise AuthFailedError(address)
                 log.info("Authenticated with %s.", address)
             except asyncio.TimeoutError:
-                # Old firmware without auth support — proceed anyway
                 log.info("Auth timeout for %s — old firmware, proceeding.", address)
             finally:
                 self._auth_future = None
@@ -250,7 +254,6 @@ class BLELink:
         if not self._connected or self.client is None:
             return
         payload = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
-        # BLE MTU is typically 20 bytes for notifications; chunk writes
         for i in range(0, len(payload), 20):
             await self.client.write_gatt_char(NUS_RX, payload[i:i+20], response=False)
 
@@ -264,15 +267,6 @@ class BLELink:
 
 # ── MCP stdio server ──────────────────────────────────────────────────────────
 class MCPServer:
-    """
-    Minimal MCP stdio server.
-
-    Claude Code talks MCP (JSON-RPC 2.0) over stdin/stdout. We implement
-    just enough to register as a server and receive tool-use notifications.
-
-    Reference: https://modelcontextprotocol.io/specification
-    """
-
     def __init__(self, state: SessionState, ble: BLELink):
         self.state = state
         self.ble = ble
@@ -298,7 +292,6 @@ class MCPServer:
         method = msg.get("method", "")
         msg_id = msg.get("id")
 
-        # ── Initialisation handshake ──────────────────────────────────────────
         if method == "initialize":
             await self._reply(msg_id, {
                 "protocolVersion": "2024-11-05",
@@ -315,13 +308,10 @@ class MCPServer:
             await self.ble.send_heartbeat()
             return
 
-        # ── Tool-use lifecycle ────────────────────────────────────────────────
         if method == "notifications/tools/call_start":
             params = msg.get("params", {})
             tool   = params.get("name", "tool")
             hint   = params.get("hint", "")
-            req_id = params.get("id", f"req_{int(time.time()*1000)}")
-
             self.state.running = 1
             self.state.msg = f"running: {tool}"
             self.state.entries.insert(0, f"{_hhmm()} {hint or tool}")
@@ -338,7 +328,6 @@ class MCPServer:
             await self.ble.send_heartbeat()
             return
 
-        # ── Permission prompts ────────────────────────────────────────────────
         if method == "notifications/permission/request":
             params = msg.get("params", {})
             req_id = params.get("id", f"req_{int(time.time()*1000)}")
@@ -352,7 +341,6 @@ class MCPServer:
             self.state.msg = f"approve: {tool}"
             await self.ble.send_heartbeat()
 
-            # Wait for Pi button press (or timeout after 60 s → auto-deny)
             try:
                 decision = await asyncio.wait_for(fut, timeout=60.0)
             except asyncio.TimeoutError:
@@ -365,14 +353,12 @@ class MCPServer:
             self.state.msg = "idle"
             await self.ble.send_heartbeat()
 
-            # Send the decision back to Claude Code via MCP
             await self._notify("notifications/permission/response", {
                 "id": req_id,
                 "decision": decision,
             })
             return
 
-        # ── Turn events (assistant text / tool results) ───────────────────────
         if method == "notifications/turn":
             params = msg.get("params", {})
             content = params.get("content", [])
@@ -382,7 +368,6 @@ class MCPServer:
                 await self.ble.send(payload)
             return
 
-        # ── Default: ignore ───────────────────────────────────────────────────
         log.debug("Unhandled MCP method: %s", method)
 
     async def _reply(self, req_id, result: dict):
@@ -396,34 +381,45 @@ class MCPServer:
         sys.stdout.flush()
 
 
-# ── Heartbeat keepalive ────────────────────────────────────────────────────────
 async def keepalive_loop(ble: BLELink, state: SessionState, interval: float = 10.0):
-    """Send a heartbeat snapshot every 10 s so the device stays alive."""
     while True:
         await asyncio.sleep(interval)
         if ble.connected:
             await ble.send_heartbeat()
 
 
-# ── Reconnect loop ─────────────────────────────────────────────────────────────
-async def reconnect_loop(ble: BLELink, address: str, interval: float = 5.0):
+async def reconnect_loop(ble: BLELink, scan_timeout: float = 10.0, retry_interval: float = 5.0):
+    address: Optional[str] = None
     while True:
         if not ble.connected:
-            try:
-                log.info("Attempting reconnect to %s…", address)
-                await ble.connect(address)
-            except (BleakError, OSError) as e:
-                log.warning("Reconnect failed: %s — retrying in %ss", e, interval)
-        await asyncio.sleep(interval)
+            if address is None:
+                candidates = await ble.find_devices(timeout=scan_timeout)
+                for device in candidates:
+                    try:
+                        await ble.connect(device.address)
+                        address = device.address
+                        break
+                    except AuthFailedError:
+                        log.info("Auth failed for %s — trying next device.", device.address)
+                    except (BleakError, OSError) as e:
+                        log.warning("Connect failed for %s: %s — trying next.", device.address, e)
+                if not ble.connected:
+                    log.warning("No device connected — retrying scan in %ss", retry_interval)
+            else:
+                try:
+                    log.info("Attempting reconnect to %s…", address)
+                    await ble.connect(address)
+                except (BleakError, OSError) as e:
+                    log.warning("Reconnect failed: %s — re-scanning.", e)
+                    address = None
+        await asyncio.sleep(retry_interval)
 
 
-# ── Helpers ────────────────────────────────────────────────────────────────────
 def _hhmm() -> str:
     t = time.localtime()
     return f"{t.tm_hour:02d}:{t.tm_min:02d}"
 
 
-# ── Entry point ────────────────────────────────────────────────────────────────
 async def main():
     passcode = _load_passcode()
     if passcode is not None:
@@ -431,38 +427,13 @@ async def main():
 
     state = SessionState()
     ble   = BLELink(state, passcode=passcode)
+    mcp   = MCPServer(state, ble)
 
-    # Find the Pi buddy(ies) over BLE and pick the one that accepts our passcode
-    address: Optional[str] = None
-    candidates = await ble.find_devices(timeout=10.0)
-    if not candidates:
-        log.error(
-            "No Claude buddy device found.\n"
-            "Make sure the Pi is on and advertising 'Claude*' over BLE."
-        )
-    else:
-        for device in candidates:
-            try:
-                await ble.connect(device.address)
-                address = device.address
-                break
-            except AuthFailedError:
-                log.info("Auth failed for %s — trying next device.", device.address)
-            except (BleakError, OSError) as e:
-                log.warning("Connect failed for %s: %s — trying next.", device.address, e)
-        if address is None:
-            log.error("Could not authenticate with any Claude buddy device.")
-
-    mcp = MCPServer(state, ble)
-
-    tasks = [
+    await asyncio.gather(
         asyncio.create_task(mcp.run()),
         asyncio.create_task(keepalive_loop(ble, state)),
-    ]
-    if address:
-        tasks.append(asyncio.create_task(reconnect_loop(ble, address)))
-
-    await asyncio.gather(*tasks)
+        asyncio.create_task(reconnect_loop(ble)),
+    )
 
 
 if __name__ == "__main__":
@@ -473,17 +444,15 @@ if __name__ == "__main__":
 CLAUDE_BUDDY_BRIDGE_PY
 echo -e "${GREEN}  ✓ bridge.py → ${BUDDY_HOME}/bridge.py${NC}"
 
-# ── Step 2: write terminal_buddy.py hook ─────────────────────────────────────
+# ── Step 2: write terminal_buddy.py (global) ──────────────────────────────────
 echo ""
-echo -e "${YELLOW}[2/4] Installing HTTP hook to .claude/hooks/terminal_buddy.py ...${NC}"
-HOOKS_DIR="$TARGET_DIR/.claude/hooks"
-mkdir -p "$HOOKS_DIR"
-HOOK_DEST="$HOOKS_DIR/terminal_buddy.py"
+echo -e "${YELLOW}[2/4] Installing HTTP hook → ${BUDDY_HOME}/terminal_buddy.py ...${NC}"
+HOOK_PATH="$BUDDY_HOME/terminal_buddy.py"
 
-cat > "$HOOK_DEST" << 'CLAUDE_BUDDY_HOOK_PY'
+cat > "$HOOK_PATH" << 'CLAUDE_BUDDY_HOOK_PY'
 #!/usr/bin/env python3
 """
-Claude Code hook bridge for Terminal Buddy.
+Claude Code hook bridge for Terminal Buddy (global installation).
 
 Reads a Claude Code hook event from stdin, maps it to a heartbeat payload,
 and POSTs it to the Pi's /api/terminal-buddy/heartbeat endpoint so the
@@ -491,18 +460,18 @@ ClaudeBuddy display reacts in real time.
 
 Pi URL resolution order:
   1. CLAUDE_BUDDY_PI_URL environment variable
-  2. PI_HOST variable from the project .env file  ->  http://<PI_HOST>:8080
-  3. Fallback: http://ovbuddy.local:8080
+  2. CLAUDE_BUDDY_PI_URL from ~/.claude-buddy/.env
+  3. PI_HOST from ~/.claude-buddy/.env  ->  http://<PI_HOST>:8080
+  4. PI_HOST from ~/.env
+  5. Fallback: http://ovbuddy.local:8080
 
-Session-level counters (turn count, token accumulation) are persisted in
-~/.claude_terminal_buddy_state.json between hook calls within a session.
-SessionStart resets them; SessionEnd clears the file so the display goes to
-SLEEP naturally when the heartbeat becomes stale after 30 s.
+Session-level counters persisted in ~/.claude_terminal_buddy_state.json.
+SessionStart resets them; SessionEnd clears the file.
 
-Passcode resolution order (sent as X-Claude-Buddy-Passcode header):
+Passcode resolution:
   1. CLAUDE_BUDDY_PASSCODE environment variable
-  2. CLAUDE_BUDDY_PASSCODE from .env file (project root or home dir)
-  3. Not sent when not set (Pi must have empty passcode)
+  2. CLAUDE_BUDDY_PASSCODE from ~/.claude-buddy/.env
+  3. CLAUDE_BUDDY_PASSCODE from ~/.env
 """
 
 from __future__ import annotations
@@ -512,8 +481,10 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 _STATE_FILE = os.path.expanduser("~/.claude_terminal_buddy_state.json")
+_BUDDY_DIR = Path(__file__).parent  # ~/.claude-buddy/
 
 
 def _load_state() -> dict:
@@ -532,45 +503,37 @@ def _save_state(state: dict) -> None:
         pass
 
 
-def _resolve_passcode() -> str | None:
-    """Return passcode from env / .env, or None if not configured."""
-    val = os.environ.get("CLAUDE_BUDDY_PASSCODE")
-    if val is not None:
-        return val
-    hook_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(os.path.dirname(hook_dir))
-    for env_dir in (project_root, os.path.expanduser("~")):
-        env_file = os.path.join(env_dir, ".env")
-        if os.path.isfile(env_file):
+def _read_env_files(key: str) -> str | None:
+    """Search ~/.claude-buddy/.env then ~/.env for KEY=value."""
+    for env_file in (_BUDDY_DIR / ".env", Path.home() / ".env"):
+        if env_file.is_file():
             try:
-                with open(env_file, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if line.startswith("CLAUDE_BUDDY_PASSCODE="):
-                            return line.split("=", 1)[1].strip().strip("'\"")
+                for raw in env_file.read_text(encoding="utf-8").splitlines():
+                    line = raw.strip()
+                    if line.startswith(f"{key}="):
+                        return line.split("=", 1)[1].strip().strip("'\"")
             except Exception:
                 pass
     return None
+
+
+def _resolve_passcode() -> str | None:
+    val = os.environ.get("CLAUDE_BUDDY_PASSCODE")
+    if val is not None:
+        return val
+    return _read_env_files("CLAUDE_BUDDY_PASSCODE")
 
 
 def _resolve_pi_url() -> str:
     url = os.environ.get("CLAUDE_BUDDY_PI_URL", "").strip()
     if url:
         return url.rstrip("/")
-    hook_dir = os.path.dirname(os.path.abspath(__file__))
-    project_root = os.path.dirname(os.path.dirname(hook_dir))
-    env_file = os.path.join(project_root, ".env")
-    if os.path.isfile(env_file):
-        try:
-            with open(env_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("PI_HOST="):
-                        host = line.split("=", 1)[1].strip().strip("'\"")
-                        if host:
-                            return f"http://{host}:8080"
-        except Exception:
-            pass
+    direct = _read_env_files("CLAUDE_BUDDY_PI_URL")
+    if direct:
+        return direct.rstrip("/")
+    host = _read_env_files("PI_HOST")
+    if host:
+        return f"http://{host}:8080"
     return "http://ovbuddy.local:8080"
 
 
@@ -711,54 +674,86 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 CLAUDE_BUDDY_HOOK_PY
-chmod +x "$HOOK_DEST"
-echo -e "${GREEN}  ✓ terminal_buddy.py → .claude/hooks/terminal_buddy.py${NC}"
+chmod +x "$HOOK_PATH"
+echo -e "${GREEN}  ✓ terminal_buddy.py → ${HOOK_PATH}${NC}"
 
 # ── Step 3: install bleak ─────────────────────────────────────────────────────
 echo ""
 echo -e "${YELLOW}[3/4] Checking Python dependency: bleak ...${NC}"
-if python3 -c "import bleak" 2>/dev/null; then
+VENV_PYTHON="$BUDDY_HOME/venv/bin/python3"
+VENV_PIP="$BUDDY_HOME/venv/bin/pip"
+
+if [ -x "$VENV_PYTHON" ] && "$VENV_PYTHON" -c "import bleak" 2>/dev/null; then
+    BLEAK_VER=$("$VENV_PYTHON" -c "import bleak; print(bleak.__version__)" 2>/dev/null || echo "ok")
+    echo -e "${GREEN}  ✓ bleak already installed in venv (${BLEAK_VER})${NC}"
+elif python3 -c "import bleak" 2>/dev/null; then
     BLEAK_VER=$(python3 -c "import bleak; print(bleak.__version__)" 2>/dev/null || echo "ok")
-    echo -e "${GREEN}  ✓ bleak already installed (${BLEAK_VER})${NC}"
+    echo -e "${GREEN}  ✓ bleak already installed system-wide (${BLEAK_VER})${NC}"
+    VENV_PYTHON="python3"
 else
-    echo -e "${YELLOW}  Installing bleak (BLE library for the bridge)...${NC}"
-    if python3 -m pip install --user --quiet bleak 2>/dev/null || \
-       python3 -m pip install --quiet bleak 2>/dev/null; then
-        BLEAK_VER=$(python3 -c "import bleak; print(bleak.__version__)" 2>/dev/null || echo "ok")
-        echo -e "${GREEN}  ✓ bleak installed (${BLEAK_VER})${NC}"
+    echo -e "${YELLOW}  Installing bleak into dedicated venv at ${BUDDY_HOME}/venv ...${NC}"
+    if [ ! -x "$VENV_PYTHON" ]; then
+        python3 -m venv "$BUDDY_HOME/venv" 2>/dev/null
+    fi
+    if "$VENV_PIP" install --quiet bleak 2>/dev/null; then
+        BLEAK_VER=$("$VENV_PYTHON" -c "import bleak; print(bleak.__version__)" 2>/dev/null || echo "ok")
+        echo -e "${GREEN}  ✓ bleak installed in venv (${BLEAK_VER})${NC}"
     else
-        echo -e "${YELLOW}  ⚠ Could not install bleak automatically. Run: pip3 install bleak${NC}"
-        echo -e "${YELLOW}    The HTTP hooks fallback (Option B) still works without bleak.${NC}"
+        echo -e "${YELLOW}  ⚠ Could not install bleak automatically.${NC}"
+        echo -e "${YELLOW}    Run: python3 -m venv ${BUDDY_HOME}/venv && ${BUDDY_HOME}/venv/bin/pip install bleak${NC}"
+        echo -e "${YELLOW}    The HTTP hooks fallback still works without bleak.${NC}"
+        VENV_PYTHON="python3"
     fi
 fi
 
-# ── Step 4: merge .claude/settings.json ──────────────────────────────────────
+# ── Step 4: merge global Claude Code settings ─────────────────────────────────
 echo ""
-echo -e "${YELLOW}[4/4] Merging Claude Code settings (.claude/settings.json) ...${NC}"
-SETTINGS_FILE="$TARGET_DIR/.claude/settings.json"
+echo -e "${YELLOW}[4/4] Updating global Claude Code settings ...${NC}"
 
-python3 - "$SETTINGS_FILE" "$BUDDY_HOME/bridge.py" "$HOOK_DEST" << 'MERGE_SETTINGS_PY'
-import json, sys, os
+python3 - "$GLOBAL_MCP" "$GLOBAL_SETTINGS" "$CLAUDE_DIR" "$BUDDY_HOME/bridge.py" "$HOOK_PATH" "$VENV_PYTHON" << 'MERGE_PY'
+import json, sys, os, pathlib
 
-settings_path = sys.argv[1]
-bridge_path   = sys.argv[2]
-hook_path     = sys.argv[3]
+global_mcp_path     = sys.argv[1]   # ~/.claude.json
+global_settings_path = sys.argv[2]  # ~/.claude/settings.json
+claude_dir          = sys.argv[3]   # ~/.claude/
+bridge_path         = sys.argv[4]
+hook_path           = sys.argv[5]
+venv_python         = sys.argv[6]
 
-if os.path.isfile(settings_path):
+# ── 4a: ~/.claude.json — add buddy to mcpServers ──────────────────────────────
+if os.path.isfile(global_mcp_path):
     try:
-        with open(settings_path, "r") as f:
+        with open(global_mcp_path, "r", encoding="utf-8") as f:
+            mcp_data = json.load(f)
+    except (json.JSONDecodeError, OSError):
+        mcp_data = {}
+else:
+    mcp_data = {}
+
+mcp_data.setdefault("mcpServers", {})
+mcp_data["mcpServers"]["buddy"] = {
+    "command": venv_python,
+    "args": [bridge_path],
+    "env": {},
+    "type": "stdio",
+}
+
+with open(global_mcp_path, "w", encoding="utf-8") as f:
+    json.dump(mcp_data, f, indent=2)
+    f.write("\n")
+print("  ✓ ~/.claude.json: mcpServers.buddy registered")
+
+# ── 4b: ~/.claude/settings.json — add hooks ───────────────────────────────────
+pathlib.Path(claude_dir).mkdir(parents=True, exist_ok=True)
+
+if os.path.isfile(global_settings_path):
+    try:
+        with open(global_settings_path, "r", encoding="utf-8") as f:
             settings = json.load(f)
     except (json.JSONDecodeError, OSError):
         settings = {}
 else:
     settings = {}
-
-settings.setdefault("mcpServers", {})
-settings["mcpServers"]["buddy"] = {
-    "command": "python3",
-    "args": [bridge_path],
-    "env": {}
-}
 
 HOOK_EVENTS = {
     "SessionStart":      {"type": "command", "command": hook_path, "timeout": 5},
@@ -772,36 +767,54 @@ HOOK_EVENTS = {
 settings.setdefault("hooks", {})
 for event, hook_def in HOOK_EVENTS.items():
     existing = settings["hooks"].get(event, [])
+    # Remove any existing terminal_buddy.py entries to avoid duplicates
     cleaned = [
         e for e in existing
-        if not any(h.get("command", "").endswith("terminal_buddy.py")
+        if not any("terminal_buddy.py" in h.get("command", "")
                    for h in e.get("hooks", []))
     ]
     cleaned.append({"hooks": [hook_def]})
     settings["hooks"][event] = cleaned
 
-with open(settings_path, "w") as f:
+with open(global_settings_path, "w", encoding="utf-8") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
-print("ok")
-MERGE_SETTINGS_PY
+print("  ✓ ~/.claude/settings.json: hooks registered")
+MERGE_PY
 
-echo -e "${GREEN}  ✓ .claude/settings.json updated${NC}"
+# ── Optional: touch project settings ─────────────────────────────────────────
+if [ -n "$PROJECT_DIR" ]; then
+    PROJECT_SETTINGS="$PROJECT_DIR/.claude/settings.json"
+    mkdir -p "$PROJECT_DIR/.claude"
+    if [ ! -f "$PROJECT_SETTINGS" ]; then
+        echo "{}" > "$PROJECT_SETTINGS"
+        echo -e "${GREEN}  ✓ Created empty ${PROJECT_SETTINGS}${NC}"
+    else
+        echo -e "${GREEN}  ✓ Existing ${PROJECT_SETTINGS} left unchanged${NC}"
+    fi
+fi
 
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
 echo -e "────────────────────────────────────────────────────"
-echo -e "${GREEN}${BOLD}Terminal Buddy installed!${NC}"
+echo -e "${GREEN}${BOLD}Terminal Buddy installed globally!${NC}"
+echo ""
+echo -e "${BOLD}Files installed:${NC}"
+echo -e "  ${BLUE}${BUDDY_HOME}/bridge.py${NC}          BLE MCP server"
+echo -e "  ${BLUE}${BUDDY_HOME}/terminal_buddy.py${NC}  HTTP hook"
+echo -e "  ${BLUE}~/.claude.json${NC}               mcpServers.buddy → bridge.py"
+echo -e "  ${BLUE}~/.claude/settings.json${NC}      hooks → terminal_buddy.py"
+echo ""
+echo -e "${BOLD}Configuration:${NC}"
+echo -e "  Pi URL (optional): add ${BLUE}CLAUDE_BUDDY_PI_URL=http://<ip>:8080${NC} to ${BLUE}~/.claude-buddy/.env${NC}"
+echo -e "  or set ${BLUE}CLAUDE_BUDDY_PI_URL${NC} as a shell env var."
+echo -e "  Default fallback: ${BLUE}http://ovbuddy.local:8080${NC} (mDNS)"
 echo ""
 echo -e "${BOLD}On the Pi${NC} — set claude_buddy_source in config.json:"
 echo -e "  ${BLUE}\"claude_buddy_source\": \"ble\"${NC}       BLE bridge — full parity, approve/deny buttons work"
 echo -e "  ${BLUE}\"claude_buddy_source\": \"terminal\"${NC}   HTTP hooks — no BLE needed, one-way only"
+echo -e "  ${BLUE}\"claude_buddy_source\": \"both\"${NC}       whichever delivers heartbeats first wins"
 echo ""
-echo -e "${BOLD}Option A: BLE bridge${NC} — starts automatically with Claude Code."
-echo -e "  Bridge installed at: ${BLUE}${BUDDY_HOME}/bridge.py${NC}"
+echo -e "${BOLD}BLE bridge${NC} starts automatically with every Claude Code session."
 echo -e "  macOS will ask for Bluetooth permission on first run — grant it."
-echo ""
-echo -e "${BOLD}Option B: HTTP hooks${NC} — active automatically, no extra setup."
-echo -e "  Set ${BLUE}CLAUDE_BUDDY_PI_URL=http://<pi-ip>:8080${NC} in your shell"
-echo -e "  (or add ${BLUE}PI_HOST=<ip>${NC} to a .env file in this project)."
 echo ""

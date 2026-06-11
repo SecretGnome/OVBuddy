@@ -15,8 +15,8 @@ _DIST = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _DIST not in sys.path:
     sys.path.insert(0, _DIST)
 
-import ovbuddy  # noqa: E402
-from ovbuddy_display import (  # noqa: E402
+import ov_buddy.main as ovbuddy  # noqa: E402
+from core.display import (  # noqa: E402
     HardwareLCDBackend,
     create_display_backend,
     init_hardware_lcd,
@@ -51,9 +51,21 @@ class TerminalHeartbeatSource:
         self._path = state_path
         self._on_heartbeat = on_heartbeat
         self._poll_interval = poll_interval
-        self._last_ts: float = 0.0
+        # Pre-seed from existing file so stale data from a previous session
+        # isn't replayed after a Pi reboot.
+        self._last_ts: float = self._read_ts()
         self._thread: Optional[threading.Thread] = None
         self._running = False
+
+    def _read_ts(self) -> float:
+        if not os.path.isfile(self._path):
+            return 0.0
+        try:
+            with open(self._path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            return float(data.get("ts", 0.0))
+        except Exception:
+            return 0.0
 
     def start(self) -> None:
         self._running = True
@@ -125,7 +137,7 @@ def _parse_bool(value, default=False) -> bool:
 
 
 def run(display=None, skip_boot_qr=False):
-    base_dir = os.path.dirname(os.path.abspath(ovbuddy.__file__))
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.chdir(base_dir)
     ovbuddy.load_config(force=True)
 
@@ -143,6 +155,7 @@ def run(display=None, skip_boot_qr=False):
     if source_mode not in ("ble", "terminal", "both"):
         print(f"WARNING: Unknown claude_buddy_source {source_mode!r}, falling back to 'ble'")
         source_mode = "ble"
+    state.source_mode = source_mode
 
     use_ble = source_mode in ("ble", "both")
     use_terminal = source_mode in ("terminal", "both")
@@ -183,6 +196,7 @@ def run(display=None, skip_boot_qr=False):
             inverted=ovbuddy.INVERTED,
             splash_title="ClaudeBuddy",
             splash_subtitle=state.device_name[:18],
+            orient_fn=ovbuddy._apply_display_orientation,
         ):
             print("ERROR: Failed to initialize LCD hardware for ClaudeBuddy")
             sys.exit(1)
@@ -222,10 +236,17 @@ def run(display=None, skip_boot_qr=False):
     def on_ble_rx(data: bytes):
         protocol.feed_bytes(data)
 
+    def on_ble_connected(connected: bool):
+        state.ble_connected = connected
+        if connected:
+            # New client — reset RX buffer so stale bytes from the previous
+            # session don't corrupt the first packet of the new one.
+            protocol.reset_session()
+
     ble = BLEServer(
         state.device_name,
         on_rx=on_ble_rx,
-        on_connected=lambda c: setattr(state, "ble_connected", c),
+        on_connected=on_ble_connected,
         mock_ble=mock_ble,
     )
     # In terminal-only mode the BLE stack is not needed — skip start() entirely
@@ -241,6 +262,24 @@ def run(display=None, skip_boot_qr=False):
 
     hat_pins = cfg.get("claude_buddy_input") if isinstance(cfg.get("claude_buddy_input"), dict) else None
     inputs = LCDHatInput(base_dir, pins=hat_pins)
+
+    cfg_buddy_path = os.path.join(base_dir, "config_claudebuddy.json")
+
+    def save_config():
+        existing: dict = {}
+        if os.path.isfile(cfg_buddy_path):
+            try:
+                with open(cfg_buddy_path, "r", encoding="utf-8") as f:
+                    existing = json.load(f)
+            except (json.JSONDecodeError, OSError):
+                pass
+        existing["claude_buddy_species"] = state.species_index
+        existing["claude_buddy_source"] = state.source_mode
+        try:
+            with open(cfg_buddy_path, "w", encoding="utf-8") as f:
+                json.dump(existing, f, indent=2)
+        except OSError as e:
+            print(f"claude_buddy: failed to save config: {e}")
 
     fps = max(1, min(60, int(cfg.get("lcd_refresh_rate", ovbuddy.LCD_REFRESH_RATE))))
     frame_interval = 1.0 / fps
@@ -258,7 +297,7 @@ def run(display=None, skip_boot_qr=False):
             outbound.clear()
 
             for ev in inputs.poll():
-                handle_input(state, ev, stats, protocol, species_count())
+                handle_input(state, ev, stats, protocol, species_count(), save_fn=save_config)
 
             now = time.time()
             state.tick += 1
@@ -271,7 +310,7 @@ def run(display=None, skip_boot_qr=False):
 
             if now - last_frame >= frame_interval:
                 if not state.screen_off:
-                    img = render_frame(state)
+                    img = ovbuddy._apply_display_orientation(render_frame(state))
                     display.show_pil(img)
                 last_frame = now
 

@@ -30,6 +30,17 @@ class ProtocolHandler:
         """Reset to the initial auth state. Call when a session ends (heartbeat goes stale)."""
         self._authenticated = (self._passcode == "")
 
+    def reset_session(self) -> None:
+        """Reset per-connection state for a new incoming BLE connection.
+
+        Clears the RX buffer so leftover bytes from the previous session (e.g.
+        a partial packet if the client disconnected mid-write) don't corrupt the
+        first message of the new session.
+        """
+        self._rx_buf = ""
+        self._authenticated = (self._passcode == "")
+        self._char_xfer = None
+
     def feed_bytes(self, data: bytes):
         self._rx_buf += data.decode("utf-8", errors="replace")
         while "\n" in self._rx_buf:

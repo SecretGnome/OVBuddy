@@ -116,7 +116,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if [[ "${OVBUDDY_SIM_VIEWER}" == "1" ]]; then
-  "${PYTHON_BIN}" ./eink_simulator.py \
+  "${PYTHON_BIN}" ./core/eink_simulator.py \
     --input "${OVBUDDY_SIM_OUT}" \
     --width "${OVBUDDY_SIM_WIDTH}" \
     --height "${OVBUDDY_SIM_HEIGHT}" \
@@ -125,4 +125,4 @@ if [[ "${OVBUDDY_SIM_VIEWER}" == "1" ]]; then
   VIEWER_PID="$!"
 fi
 
-"${PYTHON_BIN}" ./ovbuddy.py "${DEFAULT_ARGS[@]}" ${ARGS[@]+"${ARGS[@]}"}
+"${PYTHON_BIN}" ./ov_buddy/main.py "${DEFAULT_ARGS[@]}" ${ARGS[@]+"${ARGS[@]}"}

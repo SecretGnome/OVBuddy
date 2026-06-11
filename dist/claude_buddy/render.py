@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import colors as C
 from .state import AppState, DisplayMode, PersonaState, STATE_NAMES
-from .species import get_species_module
+from .species import SPECIES, get_species_module
 
 
 W, H = 128, 128
@@ -35,6 +35,38 @@ def _draw_ascii_sprite(draw: ImageDraw.ImageDraw, lines: list, y_offset: int, co
             draw.text((x, y), ch, fill=color, font=_font(8 if scale == 1 else 7))
             x += CHAR_W * scale
         y += CHAR_H * scale
+
+
+def _wrap_text(text: str, max_chars: int, max_lines: int) -> list[str]:
+    """Word-wrap text; hard-breaks words longer than max_chars."""
+    words = text.split()
+    lines: list[str] = []
+    current = ""
+    for word in words:
+        while len(word) > max_chars:
+            if current:
+                lines.append(current)
+                current = ""
+                if len(lines) >= max_lines:
+                    return lines
+            lines.append(word[:max_chars])
+            word = word[max_chars:]
+            if len(lines) >= max_lines:
+                return lines
+        if not word:
+            continue
+        test = (current + " " + word) if current else word
+        if len(test) <= max_chars:
+            current = test
+        else:
+            if current:
+                lines.append(current)
+                if len(lines) >= max_lines:
+                    return lines
+            current = word
+    if current and len(lines) < max_lines:
+        lines.append(current)
+    return lines
 
 
 def _pick_sprite_frame(species_mod, persona: PersonaState, tick: int) -> list:
@@ -76,20 +108,31 @@ def render_frame(state: AppState) -> Image.Image:
 
     if state.approval_mode and hb.prompt:
         draw.rectangle((0, 0, W, H), fill=C.PANEL)
-        tool = str(hb.prompt.get("tool", "?"))[:12]
-        hint = str(hb.prompt.get("hint", hb.msg))[:18]
+        tool = str(hb.prompt.get("tool", "?"))
+        hint = str(hb.prompt.get("hint", hb.msg))
         draw.text((4, 4), "APPROVE?", fill=C.HOT, font=_font(11))
-        draw.text((4, 22), tool, fill=C.WHITE, font=_font(10))
-        draw.text((4, 36), hint, fill=C.DIM, font=_font(9))
-        draw.text((4, H - 28), "Joy:OK  K2:Deny", fill=C.CYAN, font=_font(8))
+        tool_lines = _wrap_text(tool, 20, 2)
+        y = 20
+        for tl in tool_lines:
+            draw.text((4, y), tl, fill=C.WHITE, font=_font(10))
+            y += 13
+        hint_lines = _wrap_text(hint, 21, 3)
+        y += 2
+        for hl in hint_lines:
+            draw.text((4, y), hl, fill=C.DIM, font=_font(9))
+            y += 12
+        draw.text((4, H - 22), "Joy:OK  K2:Deny", fill=C.CYAN, font=_font(8))
         return img
 
     if state.display_mode == DisplayMode.INFO:
         draw.text((4, 4), "INFO", fill=C.CYAN, font=_font(10))
         draw.text((4, 20), f"tok {hb.tokens_today}", fill=C.WHITE, font=_font(9))
-        draw.text((4, 34), hb.msg[:20], fill=C.DIM, font=_font(9))
+        y = 34
+        for line in _wrap_text(hb.msg, 21, 2):
+            draw.text((4, y), line, fill=C.DIM, font=_font(9))
+            y += 12
         if state.owner_name:
-            draw.text((4, 48), f"hi {state.owner_name}", fill=C.WHITE, font=_font(9))
+            draw.text((4, max(y + 2, 60)), f"hi {state.owner_name}", fill=C.WHITE, font=_font(9))
         return img
 
     if state.display_mode == DisplayMode.WIFI:
@@ -127,14 +170,40 @@ def render_frame(state: AppState) -> Image.Image:
         draw.text((4, H - 12), STATE_NAMES[int(persona)], fill=C.DIM, font=_font(8))
         return img
 
-    # NORMAL HUD
-    status_color = C.GREEN if state.ble_connected else C.DIM
-    draw.rectangle((0, 0, W, 14), fill=C.PANEL)
-    draw.text((4, 2), state.device_name[:10], fill=status_color, font=_font(9))
-    draw.text((W - 44, 2), f"T{hb.total} W{hb.waiting}", fill=C.WHITE, font=_font(8))
+    if state.display_mode == DisplayMode.CONFIG:
+        draw.text((4, 4), "CONFIG", fill=C.CYAN, font=_font(10))
+        draw.line((0, 17, W, 17), fill=C.PANEL)
+        items = [
+            ("Species", SPECIES[state.species_index % len(SPECIES)]),
+            ("Source",  state.source_mode),
+        ]
+        y = 26
+        for i, (label, value) in enumerate(items):
+            selected = (i == state.config_sel)
+            label_col = C.WHITE if selected else C.DIM
+            val_col = C.CYAN if selected else C.WHITE
+            cursor = ">" if selected else " "
+            draw.text((4, y), label, fill=label_col, font=_font(9))
+            draw.text((4, y + 13), f"{cursor} {value}", fill=val_col, font=_font(10))
+            y += 36
+        draw.text((4, H - 10), "< > change", fill=C.DIM, font=_font(8))
+        return img
 
-    msg = hb.msg[:22] if hb.msg else "waiting..."
-    draw.text((4, 18), msg, fill=C.WHITE, font=_font(9))
+    # NORMAL HUD
+    if state.ble_connected and state.ble_secure:
+        ble_dot = C.GREEN
+    elif state.ble_connected:
+        ble_dot = C.ORANGE
+    else:
+        ble_dot = C.RED
+    draw.rectangle((0, 0, W, 14), fill=C.PANEL)
+    draw.text((4, 2), state.device_name[:10], fill=ble_dot, font=_font(9))
+    draw.ellipse((W - 12, 5, W - 4, 13), fill=ble_dot)
+    draw.text((W - 54, 2), f"T{hb.total} W{hb.waiting}", fill=C.WHITE, font=_font(8))
+
+    msg_lines = _wrap_text(hb.msg, 21, 3) if (hb.msg and state.ble_connected) else ["waiting..."]
+    for i, line in enumerate(msg_lines):
+        draw.text((4, 18 + i * 13), line, fill=C.WHITE, font=_font(9))
 
     try:
         mod = get_species_module(state.species_index)

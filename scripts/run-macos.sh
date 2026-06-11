@@ -52,4 +52,4 @@ cd "${DIST_DIR}"
 # Default: don't start the web server on macOS (avoids Flask/zeroconf deps).
 DEFAULT_ARGS=(--no-web)
 
-exec "${PYTHON_BIN}" ./ovbuddy.py "${DEFAULT_ARGS[@]}" "$@"
+exec "${PYTHON_BIN}" ./ov_buddy/main.py "${DEFAULT_ARGS[@]}" "$@"

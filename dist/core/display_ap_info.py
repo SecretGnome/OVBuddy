@@ -9,13 +9,13 @@ import sys
 import os
 import json
 
-# Add the current directory to the path so we can import ovbuddy
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# Add dist/ root to sys.path so packages are importable
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# Import the render function from ovbuddy
+# Import the render function from ov_buddy
 try:
-    from ovbuddy import render_ap_info, load_config, INVERTED, FLIP_DISPLAY
-    import epd2in13_V4
+    from ov_buddy.main import render_ap_info, load_config, INVERTED, FLIP_DISPLAY
+    from core import epd2in13_V4
     DISPLAY_AVAILABLE = True
 except ImportError as e:
     print(f"Warning: Could not import display modules: {e}")
@@ -30,7 +30,7 @@ def main():
         sys.exit(1)
     
     # Load configuration
-    config_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    config_file = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.json")
     
     try:
         with open(config_file, 'r') as f:

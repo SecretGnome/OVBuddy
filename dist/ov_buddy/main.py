@@ -3,6 +3,13 @@ import time
 import requests
 import sys
 import os
+
+# Path anchors — defined early so module-level code can use them.
+_OV_BUDDY_DIR = os.path.dirname(os.path.abspath(__file__))  # dist/ov_buddy/
+_DIST_DIR = os.path.dirname(_OV_BUDDY_DIR)                   # dist/
+# Ensure dist/ is in sys.path when this module is run directly.
+if _DIST_DIR not in sys.path:
+    sys.path.insert(0, _DIST_DIR)
 import signal
 import re
 import argparse
@@ -56,7 +63,7 @@ except ImportError:
 
 # Check if requirements.txt exists and suggest installation
 if not FLASK_AVAILABLE or not ZEROCONF_AVAILABLE:
-    script_dir = os.path.dirname(os.path.abspath(__file__))
+    script_dir = _DIST_DIR
     requirements_file = os.path.join(script_dir, "requirements.txt")
     if os.path.exists(requirements_file):
         print(f"  To install all dependencies: pip3 install -r {requirements_file}")
@@ -89,7 +96,7 @@ EPD_AVAILABLE = False
 LCD_AVAILABLE = False
 if OUTPUT_MODE == "hardware" and not TEST_MODE:
     try:
-        import epd2in13_V4  # type: ignore  # local file in the same folder
+        from core import epd2in13_V4  # type: ignore
         EPD_AVAILABLE = True
     except Exception as e:
         EPD_AVAILABLE = False
@@ -104,7 +111,7 @@ if OUTPUT_MODE == "hardware" and not TEST_MODE:
         # luma.lcd not installed - that's okay, user might only have eInk
         LCD_AVAILABLE = False
 
-from ovbuddy_display import (
+from core.display import (
     DisplayBackend,
     TerminalDisplayBackend,
     SimDisplayBackend,
@@ -305,7 +312,7 @@ CLAUDEBUDDY_CONFIG_KEYS = (
 
 
 def _config_dir() -> str:
-    return os.path.dirname(os.path.abspath(__file__))
+    return _DIST_DIR
 
 
 def _config_paths() -> dict:
@@ -398,7 +405,7 @@ DEFAULT_WEB_SETTINGS = {
 WEB_MODULES = dict(DEFAULT_WEB_SETTINGS["modules"])
 
 def _web_settings_path() -> str:
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), WEB_SETTINGS_FILE)
+    return os.path.join(_DIST_DIR, WEB_SETTINGS_FILE)
 
 def _is_module_enabled(name: str) -> bool:
     try:
@@ -669,7 +676,7 @@ if OUTPUT_MODE == "sim":
         if not sim_display_type:
             # Try to read from config.json
             try:
-                config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+                config_path = os.path.join(_DIST_DIR, "config.json")
                 if os.path.exists(config_path):
                     with open(config_path, 'r') as f:
                         config = json.load(f)
@@ -688,7 +695,7 @@ _DESTINATION_SCROLL_LOCK = threading.Lock()
 
 # UI event file: used to show short feedback messages on the e-ink display
 # triggered by web actions (safe IPC between ovbuddy-web and ovbuddy display service).
-UI_EVENT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".ui_event.json")
+UI_EVENT_FILE = os.path.join(_DIST_DIR, ".ui_event.json")
 
 def write_ui_event(title: str, message: str, duration_seconds: int = 5):
     """Write a one-shot UI event for the display loop to show (best-effort)."""
@@ -1204,7 +1211,7 @@ def _create_config_reload_trigger():
     """Create a trigger file to signal the main service to reload config"""
     try:
         # Use the script directory (same as config file)
-        script_dir = os.path.dirname(os.path.abspath(__file__))
+        script_dir = _DIST_DIR
         trigger_file = os.path.join(script_dir, ".config_reload_trigger")
         # Create an empty file to signal reload
         with open(trigger_file, 'w') as f:
@@ -1218,7 +1225,7 @@ def _create_refresh_trigger():
     """Create a trigger file to signal the main service to immediately refresh the display"""
     try:
         # Use the script directory (same as config file)
-        script_dir = os.path.dirname(os.path.abspath(__file__))
+        script_dir = _DIST_DIR
         trigger_file = os.path.join(script_dir, ".refresh_trigger")
         # Create an empty file to signal refresh
         with open(trigger_file, 'w') as f:
@@ -1646,7 +1653,7 @@ def get_update_status():
     """Get current update status from status file
     Returns: dict with update status info
     """
-    current_dir = os.path.dirname(os.path.abspath(__file__))
+    current_dir = _DIST_DIR
     status_file = os.path.join(current_dir, ".update_status.json")
     
     if not os.path.exists(status_file):
@@ -1670,7 +1677,7 @@ def get_update_status():
 
 def set_update_status(in_progress=False, version=None, success=None):
     """Update the update status file"""
-    current_dir = os.path.dirname(os.path.abspath(__file__))
+    current_dir = _DIST_DIR
     status_file = os.path.join(current_dir, ".update_status.json")
     
     status = {
@@ -1712,7 +1719,7 @@ def perform_update(repo_url, target_version=None, display=None, test_mode=False)
         print("="*50)
         
         # Get current directory
-        current_dir = os.path.dirname(os.path.abspath(__file__))
+        current_dir = _DIST_DIR
         config_file_names = (CONFIG_FILE, CONFIG_FILE_OVBUDDY, CONFIG_FILE_CLAUDEBUDDY)
         
         # Check if git is available
@@ -2113,8 +2120,7 @@ def _load_line_colors():
     """
     global _LINE_COLORS_CACHE, _LINE_COLORS_CACHE_MTIME
     
-    # Get the directory where this script is located
-    script_dir = os.path.dirname(os.path.abspath(__file__))
+    script_dir = _OV_BUDDY_DIR
     colors_file = os.path.join(script_dir, "line_colors.json")
     
     # Check if file exists
@@ -2331,32 +2337,24 @@ def get_local_ip():
     """Get the local network IP address"""
     import socket
     try:
-        # Connect to a remote address to determine the local IP
+        # Connect to a remote address to determine the outbound local IP
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             s.connect(('8.8.8.8', 80))
             local_ip = s.getsockname()[0]
         except Exception:
-            # Fallback: try to get IP from hostname
-            try:
-                hostname = socket.gethostname()
-                local_ip = socket.gethostbyname(hostname)
-                # If it's localhost, try to get a real IP
-                if local_ip.startswith('127.'):
-                    # Get IP from network interfaces
-                    import subprocess
-                    result = subprocess.run(['hostname', '-I'], capture_output=True, text=True, timeout=2)
-                    if result.returncode == 0:
-                        ips = result.stdout.strip().split()
-                        if ips:
-                            local_ip = ips[0]
-            except Exception:
-                local_ip = '127.0.0.1'
+            local_ip = '127.0.0.1'
         finally:
             s.close()
-        return local_ip
+        if not local_ip.startswith('127.'):
+            return local_ip
     except Exception:
-        return '127.0.0.1'
+        pass
+    # Fallback: read the IP directly from the wlan0 interface
+    wlan_ip = _get_wlan0_ip()
+    if wlan_ip:
+        return wlan_ip
+    return '127.0.0.1'
 
 def _read_first_ipv4_for_interface(interface_name: str):
     """Best-effort: return first IPv4 address for interface (no sudo)."""
@@ -2903,12 +2901,14 @@ def wait_for_network_ip(timeout=8.0, poll_interval=0.5):
     deadline = time.time() + timeout
     while time.time() < deadline:
         ip = get_local_ip()
-        if ip:
+        if ip and not ip.startswith('127.'):
             return ip
         try:
             wifi_status = get_wifi_status()
             if wifi_status.get("connected") and wifi_status.get("ip"):
-                return wifi_status["ip"]
+                candidate = wifi_status["ip"]
+                if candidate and not candidate.startswith('127.'):
+                    return candidate
         except Exception:
             pass
         if is_access_point_mode_active():
@@ -3572,7 +3572,7 @@ def render_board(departures, display=None, error_msg=None, is_first_successful=F
             pass
         # Allow shipping fonts alongside the script in the future.
         try:
-            local_fonts_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts")
+            local_fonts_dir = os.path.join(_OV_BUDDY_DIR, "fonts")
             if os.path.isdir(local_fonts_dir):
                 for name in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf", "DejaVuSansMono.ttf"):
                     cand.append(os.path.join(local_fonts_dir, name))
@@ -4350,11 +4350,56 @@ def render_board(departures, display=None, error_msg=None, is_first_successful=F
 # --------------------------
 import subprocess
 
+def _get_wlan0_ip() -> str:
+    """Return the first non-loopback IPv4 address on wlan0, or empty string."""
+    ip = _read_first_ipv4_for_interface("wlan0")
+    if ip and not ip.startswith("127."):
+        return ip
+    # Fallback: nmcli (NetworkManager)
+    try:
+        r = subprocess.run(
+            ["nmcli", "-g", "IP4.ADDRESS", "device", "show", "wlan0"],
+            capture_output=True, text=True, timeout=3,
+        )
+        if r.returncode == 0:
+            for line in r.stdout.strip().splitlines():
+                addr = line.split("/")[0].strip()
+                if addr and not addr.startswith("127."):
+                    return addr
+    except Exception:
+        pass
+    return ""
+
+
 def get_wifi_status():
     """Get current WiFi connection status"""
     try:
-        # Try using wpa_cli first (most common on Raspberry Pi)
-        result = subprocess.run(['wpa_cli', '-i', 'wlan0', 'status'], 
+        # Try nmcli first (NetworkManager — standard on Raspberry Pi OS Bookworm).
+        # wpa_cli reports state/SSID but not the IP when NM owns DHCP.
+        result = subprocess.run(
+            ["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL", "dev", "wifi"],
+            capture_output=True, text=True, timeout=5,
+        )
+        if result.returncode == 0:
+            for line in result.stdout.strip().splitlines():
+                parts = line.split(":")
+                if len(parts) >= 2 and parts[0] == "yes":
+                    ssid = parts[1]
+                    signal = parts[2] if len(parts) > 2 else ""
+                    ip = _get_wlan0_ip()
+                    return {
+                        "connected": bool(ssid),
+                        "ssid": ssid,
+                        "ip": ip,
+                        "signal": signal,
+                        "method": "nmcli",
+                    }
+    except (subprocess.TimeoutExpired, FileNotFoundError, subprocess.SubprocessError):
+        pass
+
+    try:
+        # Fallback: wpa_cli (wpa_supplicant managed systems)
+        result = subprocess.run(['wpa_cli', '-i', 'wlan0', 'status'],
                               capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
             status = {}
@@ -4362,19 +4407,24 @@ def get_wifi_status():
                 if '=' in line:
                     key, value = line.split('=', 1)
                     status[key] = value
+            connected = status.get('wpa_state') == 'COMPLETED'
+            ip = status.get('ip_address', '')
+            # wpa_cli doesn't report IP when NM handles DHCP — fall back to interface query
+            if connected and not ip:
+                ip = _get_wlan0_ip()
             return {
-                "connected": status.get('wpa_state') == 'COMPLETED',
+                "connected": connected,
                 "ssid": status.get('ssid', ''),
-                "ip": status.get('ip_address', ''),
+                "ip": ip,
                 "signal": status.get('signal', ''),
                 "method": "wpa_cli"
             }
     except (subprocess.TimeoutExpired, FileNotFoundError, subprocess.SubprocessError):
         pass
-    
-    # Fallback: try iwconfig
+
+    # Fallback: iwconfig
     try:
-        result = subprocess.run(['iwconfig', 'wlan0'], 
+        result = subprocess.run(['iwconfig', 'wlan0'],
                               capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
             output = result.stdout
@@ -4384,22 +4434,7 @@ def get_wifi_status():
                 ssid = output.split('ESSID:')[1].split()[0].strip('"')
             if 'Signal level=' in output:
                 signal = output.split('Signal level=')[1].split()[0]
-            
-            # Get IP address
-            ip = ''
-            try:
-                ip_result = subprocess.run(['hostname', '-I'], 
-                                         capture_output=True, text=True, timeout=2)
-                if ip_result.returncode == 0:
-                    ips = ip_result.stdout.strip().split()
-                    # Filter for wlan0 IP (usually first non-localhost)
-                    for addr in ips:
-                        if not addr.startswith('127.'):
-                            ip = addr
-                            break
-            except:
-                pass
-            
+            ip = _get_wlan0_ip() if ssid else ''
             return {
                 "connected": bool(ssid),
                 "ssid": ssid,
@@ -4409,7 +4444,7 @@ def get_wifi_status():
             }
     except (subprocess.TimeoutExpired, FileNotFoundError, subprocess.SubprocessError):
         pass
-    
+
     return {
         "connected": False,
         "ssid": "",
@@ -4705,113 +4740,85 @@ def connect_to_wifi(ssid, password=None):
         except Exception as e:
             print(f"Warning: could not save last WiFi details: {e}")
 
-        # Check if we need sudo
-        import os
-        if os.geteuid() != 0:
-            # Need to use sudo
-            sudo_cmd = ['sudo', '-n']  # -n means non-interactive
-        else:
-            sudo_cmd = []
-        
-        # Try nmcli first (NetworkManager - more common on modern Raspberry Pi OS)
-        try:
-            # Check if nmcli is available
-            nmcli_check = subprocess.run(['which', 'nmcli'], 
-                                        capture_output=True, timeout=2)
-            if nmcli_check.returncode == 0:
-                # Use nmcli to connect
-                if password:
-                    result = subprocess.run(['nmcli', 'device', 'wifi', 'connect', ssid, 
-                                           'password', password],
-                                          capture_output=True, text=True, timeout=30)
-                else:
-                    result = subprocess.run(['nmcli', 'device', 'wifi', 'connect', ssid],
-                                          capture_output=True, text=True, timeout=30)
-                
-                if result.returncode == 0:
-                    return {"success": True, "message": f"Successfully connected to {ssid}"}
-                else:
-                    error_msg = result.stderr.strip() if result.stderr else result.stdout.strip()
-                    # If nmcli failed, fall through to try wpa_supplicant method
-                    print(f"nmcli failed: {error_msg}, trying wpa_supplicant method...")
-        except (FileNotFoundError, subprocess.SubprocessError) as e:
-            # nmcli not available, fall through to wpa_supplicant method
-            print(f"nmcli not available: {e}, trying wpa_supplicant method...")
-            pass
-        
-        # Fall back to wpa_supplicant method
-        # Use wpa_cli to add network directly (more reliable than editing config file)
-        import time
-        try:
-            # Add network using wpa_cli
-            result = subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'add_network'],
-                                  capture_output=True, text=True, timeout=5)
-            if result.returncode != 0:
-                return {"success": False, "error": f"Failed to add network: {result.stderr}"}
-            
-            network_id = result.stdout.strip()
-            if not network_id.isdigit():
-                return {"success": False, "error": f"Invalid network ID returned: {network_id}"}
-            
-            # Set SSID
-            result = subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'set_network', network_id, 'ssid', f'"{ssid}"'],
-                                  capture_output=True, text=True, timeout=5)
-            if result.returncode != 0 or 'FAIL' in result.stdout:
-                return {"success": False, "error": f"Failed to set SSID: {result.stdout}"}
-            
-            # Set password or key_mgmt
+        sudo_cmd = [] if os.geteuid() == 0 else ['sudo', '-n']
+
+        # ── nmcli path (NetworkManager — standard on modern Raspberry Pi OS) ──
+        nmcli_check = subprocess.run(['which', 'nmcli'], capture_output=True, timeout=2)
+        if nmcli_check.returncode == 0:
+            # Force a fresh scan so the SSID is visible after AP-mode exit or
+            # when scan results are stale.  Ignore errors (best-effort).
+            subprocess.run(
+                ['nmcli', 'device', 'wifi', 'rescan', 'ifname', 'wlan0'],
+                capture_output=True, timeout=10,
+            )
+            import time as _time
+            _time.sleep(3)
+
+            # Remove any stale connection profile for this SSID so nmcli doesn't
+            # silently reuse it with the wrong password.
+            subprocess.run(
+                sudo_cmd + ['nmcli', 'connection', 'delete', ssid],
+                capture_output=True, timeout=5,
+            )
+
+            cmd = ['nmcli', 'device', 'wifi', 'connect', ssid, 'ifname', 'wlan0']
             if password:
-                result = subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'set_network', network_id, 'psk', f'"{password}"'],
-                                      capture_output=True, text=True, timeout=5)
-                if result.returncode != 0 or 'FAIL' in result.stdout:
-                    return {"success": False, "error": f"Failed to set password: {result.stdout}"}
+                cmd += ['password', password]
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+
+            if result.returncode == 0:
+                return {"success": True, "message": f"Successfully connected to {ssid}"}
+
+            # Return the nmcli error directly — falling through to wpa_cli would
+            # silently fail on NM-based systems and hide the real problem.
+            nmcli_error = result.stderr.strip() or result.stdout.strip()
+            print(f"nmcli connect failed: {nmcli_error}")
+            return {"success": False, "error": nmcli_error or f"nmcli failed to connect to {ssid}"}
+
+        # ── wpa_cli fallback (older Raspberry Pi OS without NetworkManager) ──
+        import time as _time
+        try:
+            result = subprocess.run(
+                sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'add_network'],
+                capture_output=True, text=True, timeout=5,
+            )
+            if result.returncode != 0:
+                return {"success": False, "error": f"wpa_cli add_network failed: {result.stderr.strip()}"}
+
+            # wpa_cli may prefix output with "Selected interface 'wlan0'" — take
+            # only the last non-empty line which is the numeric network ID.
+            network_id = result.stdout.strip().splitlines()[-1].strip()
+            if not network_id.isdigit():
+                return {"success": False, "error": f"Unexpected wpa_cli output: {network_id!r}"}
+
+            def _wpa(args, required=True):
+                r = subprocess.run(
+                    sudo_cmd + ['wpa_cli', '-i', 'wlan0'] + args,
+                    capture_output=True, text=True, timeout=5,
+                )
+                if required and (r.returncode != 0 or 'FAIL' in r.stdout):
+                    raise RuntimeError(f"wpa_cli {args[0]} failed: {r.stdout.strip()}")
+
+            _wpa(['set_network', network_id, 'ssid', f'"{ssid}"'])
+            if password:
+                _wpa(['set_network', network_id, 'psk', f'"{password}"'])
             else:
-                result = subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'set_network', network_id, 'key_mgmt', 'NONE'],
-                                      capture_output=True, text=True, timeout=5)
-                if result.returncode != 0 or 'FAIL' in result.stdout:
-                    return {"success": False, "error": f"Failed to set key_mgmt: {result.stdout}"}
-            
-            # Set priority to make it preferred
-            subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'set_network', network_id, 'priority', '10'],
-                          capture_output=True, timeout=5)
-            
-            # Enable the network
-            result = subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'enable_network', network_id],
-                                  capture_output=True, text=True, timeout=5)
-            if result.returncode != 0 or 'FAIL' in result.stdout:
-                return {"success": False, "error": f"Failed to enable network: {result.stdout}"}
-            
-            # Save configuration
-            subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'save_config'],
-                          capture_output=True, timeout=5)
-            
-            # Disconnect from current network
-            subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'disconnect'],
-                          capture_output=True, timeout=5)
-            time.sleep(0.5)
-            
-            # Select the new network
-            result = subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'select_network', network_id],
-                                  capture_output=True, text=True, timeout=5)
-            if result.returncode != 0 or 'FAIL' in result.stdout:
-                return {"success": False, "error": f"Failed to select network: {result.stdout}"}
-            
-            # Reconnect
-            subprocess.run(sudo_cmd + ['wpa_cli', '-i', 'wlan0', 'reconnect'],
-                          capture_output=True, timeout=5)
-            
-            # Wait a moment for connection
-            time.sleep(2)
-            
-            # Trigger DHCP to get new IP
-            subprocess.run(sudo_cmd + ['dhclient', '-r', 'wlan0'],
-                          capture_output=True, timeout=5)
-            subprocess.run(sudo_cmd + ['dhclient', 'wlan0'],
-                          capture_output=True, timeout=10)
-            
+                _wpa(['set_network', network_id, 'key_mgmt', 'NONE'])
+            _wpa(['set_network', network_id, 'priority', '10'], required=False)
+            _wpa(['enable_network', network_id])
+            _wpa(['save_config'], required=False)
+            _wpa(['disconnect'], required=False)
+            _time.sleep(0.5)
+            _wpa(['select_network', network_id])
+            _wpa(['reconnect'], required=False)
+            _time.sleep(2)
+
+            subprocess.run(sudo_cmd + ['dhclient', '-r', 'wlan0'], capture_output=True, timeout=5)
+            subprocess.run(sudo_cmd + ['dhclient', 'wlan0'], capture_output=True, timeout=10)
+
         except Exception as e:
-            return {"success": False, "error": f"Connection failed: {str(e)}"}
-        
+            return {"success": False, "error": f"wpa_cli connection failed: {e}"}
+
         return {"success": True, "message": f"Network {ssid} configured. Connecting..."}
     
     except Exception as e:
@@ -4822,9 +4829,8 @@ def connect_to_wifi(ssid, password=None):
 # --------------------------
 if FLASK_AVAILABLE:
     import os
-    # Get the directory where this script is located
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    app = Flask(__name__, 
+    script_dir = _OV_BUDDY_DIR
+    app = Flask(__name__,
                 template_folder=os.path.join(script_dir, 'templates'),
                 static_folder=os.path.join(script_dir, 'static'))
 else:
@@ -4841,8 +4847,9 @@ if FLASK_AVAILABLE:
     @app.before_request
     def _require_basic_auth():
         # Machine-to-machine endpoints have their own auth (X-Claude-Buddy-Passcode); skip Basic Auth.
-        _M2M_PATHS = {"/api/terminal-buddy/heartbeat"}
-        if request.path in _M2M_PATHS:
+        # Public download paths are exempt so the installer can be fetched before auth is configured.
+        _EXEMPT_PATHS = {"/api/terminal-buddy/heartbeat", "/download/install-terminal-buddy.sh"}
+        if request.path in _EXEMPT_PATHS:
             return None
 
         # Allow fully unauthenticated operation if disabled.
@@ -4871,7 +4878,7 @@ if FLASK_AVAILABLE:
         try:
             mods = load_web_settings()
             print("Rendering index.html template...")
-            template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'templates', 'index.html')
+            template_path = os.path.join(_OV_BUDDY_DIR, 'templates', 'index.html')
             print(f"Template path: {template_path}")
             print(f"Template exists: {os.path.exists(template_path)}")
             if not os.path.exists(template_path):
@@ -5013,7 +5020,7 @@ if FLASK_AVAILABLE:
             }
             if action not in allowed:
                 return jsonify({"success": False, "error": f"Invalid action. Allowed: {sorted(allowed)}"}), 400
-            script_dir = os.path.dirname(os.path.abspath(__file__))
+            script_dir = _DIST_DIR
             trigger = os.path.join(script_dir, ".claude_buddy_input")
             with open(trigger, "w", encoding="utf-8") as f:
                 json.dump({"action": action, "ts": time.time()}, f)
@@ -5025,7 +5032,7 @@ if FLASK_AVAILABLE:
     def claude_buddy_status():
         """Read ClaudeBuddy runtime status written by the display process."""
         try:
-            script_dir = os.path.dirname(os.path.abspath(__file__))
+            script_dir = _DIST_DIR
             path = os.path.join(script_dir, ".claude_buddy_status.json")
             if not os.path.isfile(path):
                 return jsonify({
@@ -5061,7 +5068,7 @@ if FLASK_AVAILABLE:
             allowed_keys = {"total", "running", "waiting", "msg", "entries", "tokens", "tokens_today", "prompt"}
             heartbeat = {k: data[k] for k in allowed_keys if k in data}
             heartbeat["ts"] = time.time()
-            script_dir = os.path.dirname(os.path.abspath(__file__))
+            script_dir = _DIST_DIR
             state_path = os.path.join(script_dir, ".terminal_buddy_state.json")
             with open(state_path, "w", encoding="utf-8") as f:
                 json.dump(heartbeat, f)
@@ -5226,7 +5233,7 @@ if FLASK_AVAILABLE:
                 return jsonify({"success": False, "error": "iwconfig module is disabled"}), 404
             write_ui_event("WiFi", "Starting AP mode...", duration_seconds=6)
             # Run the force-ap-mode script in background (it will reboot)
-            script_dir = os.path.dirname(os.path.abspath(__file__))
+            script_dir = _DIST_DIR
             script_path = os.path.join(script_dir, 'force-ap-mode.sh')
             
             if not os.path.exists(script_path):
@@ -5317,8 +5324,7 @@ if FLASK_AVAILABLE:
     def version_status():
         """Get version information and update status"""
         try:
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            script_path = os.path.join(current_dir, "ovbuddy.py")
+            script_path = os.path.abspath(__file__)
             
             # Get running version (from memory)
             running_version = VERSION
@@ -5401,7 +5407,7 @@ if FLASK_AVAILABLE:
                         return jsonify({"success": False, "error": "Only JPG, JPEG, and PNG images are supported"}), 400
                     
                     # Save uploaded file temporarily
-                    current_dir = os.path.dirname(os.path.abspath(__file__))
+                    current_dir = _DIST_DIR
                     temp_dir = os.path.join(current_dir, "temp")
                     os.makedirs(temp_dir, exist_ok=True)
                     
@@ -5434,7 +5440,7 @@ if FLASK_AVAILABLE:
                 else:
                     # Check if display libraries are available
                     try:
-                        import epd2in13_V4
+                        from core import epd2in13_V4
                         from PIL import Image
                     except ImportError as e:
                         return jsonify({
@@ -5555,7 +5561,7 @@ if FLASK_AVAILABLE:
                     render_rebooting_screen(TerminalDisplayBackend(), test_mode=True)
                 else:
                     try:
-                        import epd2in13_V4
+                        from core import epd2in13_V4
                     except Exception as e:
                         epd2in13_V4 = None
                         print(f"Warning: display library not available for reboot screen: {e}")
@@ -5735,6 +5741,20 @@ if FLASK_AVAILABLE:
         except Exception as e:
             return jsonify({"success": False, "error": str(e)}), 500
 
+    @app.route('/download/install-terminal-buddy.sh', methods=['GET'])
+    def download_installer():
+        """Serve the Terminal Buddy standalone installer for download."""
+        installer_path = os.path.join(_DIST_DIR, 'install-terminal-buddy.sh')
+        if not os.path.exists(installer_path):
+            return "Installer not found on this Pi", 404
+        with open(installer_path, 'r') as f:
+            content = f.read()
+        return Response(
+            content,
+            mimetype='text/x-shellscript',
+            headers={'Content-Disposition': 'attachment; filename="install-terminal-buddy.sh"'},
+        )
+
 def start_web_server():
     """Start Flask web server in a separate thread.
 
@@ -5777,57 +5797,72 @@ def start_web_server():
         raise RuntimeError("Flask server thread failed to start")
     
     print("Flask server thread started successfully")
-    
-    # Register Bonjour/mDNS service
-    if ZEROCONF_AVAILABLE:
-        try:
-            import socket
-            hostname = socket.gethostname()
-            
-            # Get actual network IP address (not localhost)
-            # Try to connect to a remote address to determine the local IP
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def _register_bonjour(local_ip: str) -> None:
+        """Register (or re-register) the mDNS/Bonjour service with the given IP."""
+        global zeroconf, service_info
+        import socket as _socket
+        hostname = _socket.gethostname()
+        # Tear down any existing registration first
+        if zeroconf is not None and service_info is not None:
             try:
-                # Connect to a remote address (doesn't actually send data)
-                s.connect(('8.8.8.8', 80))
-                local_ip = s.getsockname()[0]
+                zeroconf.unregister_service(service_info)
             except Exception:
-                # Fallback: try to get IP from hostname
-                try:
-                    local_ip = socket.gethostbyname(hostname)
-                    # If it's localhost, try to get a real IP
-                    if local_ip.startswith('127.'):
-                        # Get IP from network interfaces
-                        import subprocess
-                        result = subprocess.run(['hostname', '-I'], capture_output=True, text=True, timeout=2)
-                        if result.returncode == 0:
-                            ips = result.stdout.strip().split()
-                            if ips:
-                                local_ip = ips[0]
-                except Exception:
-                    local_ip = '127.0.0.1'
-            finally:
-                s.close()
-            
-            zeroconf = Zeroconf()
+                pass
+            try:
+                zeroconf.close()
+            except Exception:
+                pass
+            zeroconf = None
+            service_info = None
+        try:
+            z = Zeroconf()
             service_type = "_http._tcp.local."
             service_name = "ovbuddy._http._tcp.local."
-            
             info = ServiceInfo(
                 service_type,
                 service_name,
-                addresses=[socket.inet_aton(local_ip)],
+                addresses=[_socket.inet_aton(local_ip)],
                 port=8080,
                 properties={},
-                server=f"{hostname}.local."
+                server=f"{hostname}.local.",
             )
-            
-            zeroconf.register_service(info)
+            z.register_service(info)
+            zeroconf = z
             service_info = info
             print(f"Bonjour service registered: {hostname}.local:8080 (IP: {local_ip})")
         except Exception as e:
             print(f"Warning: Could not register Bonjour service: {e}")
             print("Web server is still accessible via IP address")
+
+    def _bonjour_ip_watcher():
+        """Background thread: register/re-register Bonjour whenever the IP changes."""
+        registered_ip = None
+        # Retry quickly at first (WiFi may still be connecting), then slow down.
+        delays = [2, 3, 5, 10, 15, 30, 60]
+        delay_idx = 0
+        while True:
+            current_ip = get_local_ip()
+            if current_ip and not current_ip.startswith('127.') and current_ip != registered_ip:
+                print(f"IP changed: {registered_ip!r} -> {current_ip!r}; re-registering Bonjour")
+                _register_bonjour(current_ip)
+                registered_ip = current_ip
+                delay_idx = len(delays) - 1  # settled — use longest interval
+            elif not current_ip or current_ip.startswith('127.'):
+                # No real IP yet; keep retrying quickly
+                delay_idx = min(delay_idx + 1, len(delays) - 2)
+            time.sleep(delays[delay_idx])
+
+    # Register Bonjour/mDNS service
+    if ZEROCONF_AVAILABLE:
+        local_ip = get_local_ip()
+        if local_ip and not local_ip.startswith('127.'):
+            _register_bonjour(local_ip)
+        else:
+            print(f"No network IP yet (got {local_ip!r}); Bonjour will register once WiFi connects")
+        # Always start the watcher so re-registration happens after WiFi connects/changes
+        watcher = threading.Thread(target=_bonjour_ip_watcher, daemon=True, name="BonjourWatcher")
+        watcher.start()
     else:
         print("Bonjour service not available (zeroconf not installed)")
         print("  Install with: pip3 install zeroconf")
@@ -5882,7 +5917,7 @@ def _run_startup_update_check(display, test_mode_arg=False):
                     print("Reinstalling services and restarting...")
 
                     # Get current directory (where install-service.sh should be)
-                    current_dir = os.path.dirname(os.path.abspath(__file__))
+                    current_dir = _DIST_DIR
                     install_script = os.path.join(current_dir, "install-service.sh")
 
                     # Try to reinstall services using install-service.sh (updates service files and restarts both services)
@@ -6068,7 +6103,7 @@ def main(test_mode_arg=False, disable_web=False, display=None, skip_boot_qr=Fals
                     print("Reinstalling services and restarting...")
                     
                     # Get current directory (where install-service.sh should be)
-                    current_dir = os.path.dirname(os.path.abspath(__file__))
+                    current_dir = _DIST_DIR
                     install_script = os.path.join(current_dir, "install-service.sh")
                     
                     # Try to reinstall services using install-service.sh
@@ -6160,7 +6195,7 @@ def main(test_mode_arg=False, disable_web=False, display=None, skip_boot_qr=Fals
                 refresh_triggered = True
             
             # Check for trigger file (alternative method)
-            script_dir = os.path.dirname(os.path.abspath(__file__))
+            script_dir = _DIST_DIR
             trigger_file = os.path.join(script_dir, ".refresh_trigger")
             if os.path.exists(trigger_file):
                 refresh_triggered = True

@@ -357,16 +357,33 @@ async def keepalive_loop(ble: BLELink, state: SessionState, interval: float = 10
             await ble.send_heartbeat()
 
 
-# ── Reconnect loop ─────────────────────────────────────────────────────────────
-async def reconnect_loop(ble: BLELink, address: str, interval: float = 5.0):
+# ── Reconnect / discovery loop ────────────────────────────────────────────────
+async def reconnect_loop(ble: BLELink, scan_timeout: float = 10.0, retry_interval: float = 5.0):
+    """Continuously ensure BLE connection — re-scans when no address is known."""
+    address: Optional[str] = None
     while True:
         if not ble.connected:
-            try:
-                log.info("Attempting reconnect to %s…", address)
-                await ble.connect(address)
-            except (BleakError, OSError) as e:
-                log.warning("Reconnect failed: %s — retrying in %ss", e, interval)
-        await asyncio.sleep(interval)
+            if address is None:
+                candidates = await ble.find_devices(timeout=scan_timeout)
+                for device in candidates:
+                    try:
+                        await ble.connect(device.address)
+                        address = device.address
+                        break
+                    except AuthFailedError:
+                        log.info("Auth failed for %s — trying next device.", device.address)
+                    except (BleakError, OSError) as e:
+                        log.warning("Connect failed for %s: %s — trying next.", device.address, e)
+                if not ble.connected:
+                    log.warning("No device connected — retrying scan in %ss", retry_interval)
+            else:
+                try:
+                    log.info("Attempting reconnect to %s…", address)
+                    await ble.connect(address)
+                except (BleakError, OSError) as e:
+                    log.warning("Reconnect failed: %s — re-scanning.", e)
+                    address = None  # fall back to full scan next iteration
+        await asyncio.sleep(retry_interval)
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -383,38 +400,13 @@ async def main():
 
     state = SessionState()
     ble   = BLELink(state, passcode=passcode)
+    mcp   = MCPServer(state, ble)
 
-    # Find the Pi buddy(ies) over BLE and pick the one that accepts our passcode
-    address: Optional[str] = None
-    candidates = await ble.find_devices(timeout=10.0)
-    if not candidates:
-        log.error(
-            "No Claude buddy device found.\n"
-            "Make sure the Pi is on and advertising 'Claude*' over BLE."
-        )
-    else:
-        for device in candidates:
-            try:
-                await ble.connect(device.address)
-                address = device.address
-                break
-            except AuthFailedError:
-                log.info("Auth failed for %s — trying next device.", device.address)
-            except (BleakError, OSError) as e:
-                log.warning("Connect failed for %s: %s — trying next.", device.address, e)
-        if address is None:
-            log.error("Could not authenticate with any Claude buddy device.")
-
-    mcp = MCPServer(state, ble)
-
-    tasks = [
+    await asyncio.gather(
         asyncio.create_task(mcp.run()),
         asyncio.create_task(keepalive_loop(ble, state)),
-    ]
-    if address:
-        tasks.append(asyncio.create_task(reconnect_loop(ble, address)))
-
-    await asyncio.gather(*tasks)
+        asyncio.create_task(reconnect_loop(ble)),
+    )
 
 
 if __name__ == "__main__":

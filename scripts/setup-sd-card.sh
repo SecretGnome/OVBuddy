@@ -706,15 +706,15 @@ WPA_BOOT_EOF
     mkdir -p "$OVBUDDY_EINK_DIR"
     
     DIST_DIR="$PROJECT_ROOT/dist"
-    if [ -f "$DIST_DIR/epd2in13_V4.py" ] && [ -f "$DIST_DIR/epdconfig.py" ] && [ -f "$DIST_DIR/ovbuddy_eink_ready.py" ]; then
-        cp "$DIST_DIR/epd2in13_V4.py" "$OVBUDDY_EINK_DIR/"
-        cp "$DIST_DIR/epdconfig.py" "$OVBUDDY_EINK_DIR/"
-        cp "$DIST_DIR/ovbuddy_eink_ready.py" "$OVBUDDY_EINK_DIR/"
+    if [ -f "$DIST_DIR/core/epd2in13_V4.py" ] && [ -f "$DIST_DIR/core/epdconfig.py" ] && [ -f "$DIST_DIR/core/eink_ready.py" ]; then
+        cp "$DIST_DIR/core/epd2in13_V4.py" "$OVBUDDY_EINK_DIR/"
+        cp "$DIST_DIR/core/epdconfig.py" "$OVBUDDY_EINK_DIR/"
+        cp "$DIST_DIR/core/eink_ready.py" "$OVBUDDY_EINK_DIR/ovbuddy_eink_ready.py"
         chmod 755 "$OVBUDDY_EINK_DIR/ovbuddy_eink_ready.py" 2>/dev/null || true
         echo -e "${GREEN}✓ e-ink files staged at: $OVBUDDY_EINK_DIR${NC}"
     else
-        echo -e "${YELLOW}⚠ e-ink driver files not found in dist/. Skipping ready-screen staging.${NC}"
-        echo -e "${YELLOW}  Expected: dist/epd2in13_V4.py, dist/epdconfig.py, dist/ovbuddy_eink_ready.py${NC}"
+        echo -e "${YELLOW}⚠ e-ink driver files not found in dist/core/. Skipping ready-screen staging.${NC}"
+        echo -e "${YELLOW}  Expected: dist/core/epd2in13_V4.py, dist/core/epdconfig.py, dist/core/eink_ready.py${NC}"
     fi
     echo ""
     

@@ -147,11 +147,18 @@ class BLEServer:
     async def _async_main(self):
         from bless import BlessServer, GATTCharacteristicProperties, GATTAttributePermissions  # type: ignore
 
+        self._last_write_time: float = 0.0
+
         def read_request(characteristic, **kwargs):
             return bytearray()
 
         def write_request(characteristic, value, **kwargs):
             if value:
+                # First write after a gap → new client connected; notify so the
+                # protocol RX buffer can be reset before we feed the new bytes.
+                if not self._connected:
+                    self._set_connected(True)
+                self._last_write_time = time.time()
                 self.on_rx(bytes(value))
 
         self._server = BlessServer(name=self.name)
@@ -189,8 +196,23 @@ class BLEServer:
             print("claude_buddy: warning: BlueZ ActiveInstances=0 (name may not appear in scans)")
         print(f"claude_buddy: BLE advertising as {self.name} (active_instances={active})")
         try:
+            tick = 0
             while True:
                 await asyncio.sleep(1)
+                tick += 1
+
+                # Detect client disconnect: the bridge sends a keepalive heartbeat
+                # every 10 s, so >35 s of silence means the client is gone.
+                if self._connected and self._last_write_time > 0:
+                    if time.time() - self._last_write_time > 35:
+                        self._set_connected(False)
+
+                # Re-enable LE advertising every 10 s while not connected.
+                # BlueZ stops advertising when a client connects and does not
+                # always restart it after disconnect — this nudge fixes that.
+                if not self._connected and tick % 10 == 0:
+                    _ensure_le_advertising()
+
         except asyncio.CancelledError:
             pass
         finally:

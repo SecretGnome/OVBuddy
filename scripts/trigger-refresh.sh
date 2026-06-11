@@ -54,7 +54,7 @@ echo -e "${YELLOW}Triggering refresh on ${PI_USER}@${PI_HOST}${NC}"
 
 # Method 1: Try to send USR1 signal to trigger refresh (if script handles signals)
 # First, find the process
-PID=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_HOST}" "pgrep -f 'python3.*ovbuddy.py' | head -1" 2>/dev/null || echo "")
+PID=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_HOST}" "pgrep -f 'python3.*ov_buddy/main.py' | head -1" 2>/dev/null || echo "")
 
 if [ -n "$PID" ]; then
     echo "Found ovbuddy process (PID: $PID), sending refresh signal..."

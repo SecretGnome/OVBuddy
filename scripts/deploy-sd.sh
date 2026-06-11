@@ -196,6 +196,7 @@ patch_cmdline() {
 write_deploy_script() {
     local dest="$1" pi_boot="$2" install_dir="$3" pi_user="$4" run_services="$5"
     local wifi_merge_mode="${6:-smart}"
+    local env_wifi_b64_ssid="${7:-}" env_wifi_b64_pass="${8:-}"
 
     cat > "$dest" <<SCRIPT
 #!/bin/bash
@@ -279,6 +280,27 @@ if [[ -f "\$BOOT_CONFIG" ]]; then
     fi
 else
     log "WARNING: \$BOOT_CONFIG not found — SPI may not be enabled, display may not work"
+fi
+
+# ── pre-inject WiFi from .env (baked in at deploy time) ───────────────────────
+ENV_WIFI_B64_SSID="${env_wifi_b64_ssid}"
+ENV_WIFI_B64_PASS="${env_wifi_b64_pass}"
+if [[ -n "\$ENV_WIFI_B64_SSID" && -f "\$INSTALL_DIR/config.json" ]]; then
+    python3 - "\$INSTALL_DIR/config.json" "\$ENV_WIFI_B64_SSID" "\$ENV_WIFI_B64_PASS" <<'PYEOF'
+import json, sys, base64
+cfg_path = sys.argv[1]
+ssid = base64.b64decode(sys.argv[2]).decode()
+pw   = base64.b64decode(sys.argv[3]).decode() if sys.argv[3] else ""
+with open(cfg_path, encoding="utf-8") as f:
+    cfg = json.load(f)
+cfg["last_wifi_ssid"] = ssid
+if pw:
+    cfg["last_wifi_password"] = pw
+with open(cfg_path, "w", encoding="utf-8") as f:
+    json.dump(cfg, f, indent=2, ensure_ascii=False)
+print(f"pre-injected WiFi from .env: {ssid}")
+PYEOF
+    log "WiFi from .env injected into config.json"
 fi
 
 # ── WiFi credentials: smart merge (see WIFI_MERGE_MODE) ───────────────────────
@@ -465,6 +487,15 @@ main() {
         esac
     done
 
+    # Load .env for WIFI_SSID / WIFI_PASSWORD / WIFI_COUNTRY (optional)
+    local env_file="$PROJECT_ROOT/.env"
+    if [[ -f "$env_file" ]]; then
+        set -a
+        # shellcheck source=/dev/null
+        source "$env_file"
+        set +a
+    fi
+
     printf '\nOVBuddy SD Card Deploy\n──────────────────────\n'
 
     local boot; boot=$(find_boot "$boot_arg")
@@ -483,6 +514,14 @@ main() {
     local default_app; default_app=$(read_default_app_from_dist)
     local wifi_ssid; wifi_ssid=$(read_wifi_ssid_from_dist)
 
+    # If dist/config.json has no WiFi but .env does, use the .env credentials
+    local env_b64_ssid="" env_b64_pass=""
+    if [[ -z "$wifi_ssid" && -n "${WIFI_SSID:-}" && "$wifi_merge_mode" != "preserve" ]]; then
+        wifi_ssid="${WIFI_SSID}"
+        env_b64_ssid=$(printf '%s' "${WIFI_SSID}" | base64)
+        env_b64_pass=$(printf '%s' "${WIFI_PASSWORD:-}" | base64)
+    fi
+
     info "Pi boot path   : $pi_boot"
     info "install dir    : $install_dir (user: $pi_user)"
     info "default_app    : $default_app (from dist/config.json)"
@@ -493,10 +532,12 @@ main() {
         override)
             info "WiFi           : from dist/config.json (--override-wifi)" ;;
         *)
-            if [[ -n "$wifi_ssid" ]]; then
+            if [[ -n "$wifi_ssid" && -n "$env_b64_ssid" ]]; then
+                info "WiFi           : deploy $wifi_ssid (from .env)"
+            elif [[ -n "$wifi_ssid" ]]; then
                 info "WiFi           : deploy $wifi_ssid from dist/config.json"
             else
-                info "WiFi           : preserve Pi credentials (none set in dist)"
+                info "WiFi           : preserve Pi credentials (none set in dist or .env)"
             fi ;;
     esac
     $with_web_settings \
@@ -555,7 +596,7 @@ main() {
     # ── write the deploy script ───────────────────────────────────────────────
     local script_path="$boot/$DEPLOY_SCRIPT_NAME"
     rm -f "$script_path" "$boot/$DEPLOY_LOG_NAME"
-    write_deploy_script "$script_path" "$pi_boot" "$install_dir" "$pi_user" "$run_services" "$wifi_merge_mode"
+    write_deploy_script "$script_path" "$pi_boot" "$install_dir" "$pi_user" "$run_services" "$wifi_merge_mode" "$env_b64_ssid" "$env_b64_pass"
     info "deploy script  : $DEPLOY_SCRIPT_NAME (verified executable)"
 
     # ── patch cmdline.txt ─────────────────────────────────────────────────────

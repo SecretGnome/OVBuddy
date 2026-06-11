@@ -10,15 +10,18 @@ ovbuddy.local:8080 even when the main ovbuddy display service is stopped.
 The existing ovbuddy.py script continues to handle the e-ink display loop.
 """
 
+import os
 import sys
 import time
 import traceback
 
+# Add dist/ root to sys.path when run as a standalone script
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 try:
-    from ovbuddy import load_config, start_web_server, stop_web_server, FLASK_AVAILABLE
+    from ov_buddy.main import load_config, start_web_server, stop_web_server, FLASK_AVAILABLE
 except ImportError as e:
-    print(f"ERROR: Failed to import from ovbuddy module: {e}")
-    print("Make sure ovbuddy.py is in the same directory")
+    print(f"ERROR: Failed to import from ov_buddy.main module: {e}")
     traceback.print_exc()
     sys.exit(1)
 

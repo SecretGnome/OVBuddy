@@ -97,9 +97,9 @@ systemctl stop fix-bonjour 2>/dev/null || true
 
 # Kill any stray processes
 echo "Checking for stray processes..."
-pkill -f "ovbuddy.py" 2>/dev/null || true
-pkill -f "ovbuddy_web.py" 2>/dev/null || true
-pkill -f "wifi-monitor.py" 2>/dev/null || true
+pkill -f "ov_buddy/main.py" 2>/dev/null || true
+pkill -f "ov_buddy/web.py" 2>/dev/null || true
+pkill -f "core/wifi_monitor.py" 2>/dev/null || true
 
 # Wait for services to stop and GPIO to be released
 echo "Waiting for services and GPIO to be released..."
@@ -146,7 +146,7 @@ fi
 
 # Install WiFi monitor service (optional)
 WIFI_INSTALLED=false
-if [ -f "wifi-monitor.py" ] && [ -f "ovbuddy-wifi.service" ]; then
+if [ -f "core/wifi_monitor.py" ] && [ -f "ovbuddy-wifi.service" ]; then
     echo ""
     echo "WiFi monitor service detected..."
     
@@ -166,7 +166,7 @@ if [ -f "wifi-monitor.py" ] && [ -f "ovbuddy-wifi.service" ]; then
         install_wifi_dependencies
         
         # Make script executable
-        chmod +x wifi-monitor.py
+        chmod +x core/wifi_monitor.py
         
         # Install service
         if install_service "ovbuddy-wifi.service" "ovbuddy-wifi"; then

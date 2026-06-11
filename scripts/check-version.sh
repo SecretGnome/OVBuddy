@@ -111,7 +111,7 @@ else
     
     # Get file version
     FILE_VERSION=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_HOST}" \
-        "grep -o 'VERSION = \"[0-9.]*\"' ${REMOTE_DIR}/ovbuddy.py 2>/dev/null | grep -o '[0-9.]*' || echo 'unknown'" 2>/dev/null)
+        "grep -o 'VERSION = \"[0-9.]*\"' ${REMOTE_DIR}/ov_buddy/main.py 2>/dev/null | grep -o '[0-9.]*' || echo 'unknown'" 2>/dev/null)
     
     # Check update status file
     UPDATE_STATUS=$(sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_HOST}" \

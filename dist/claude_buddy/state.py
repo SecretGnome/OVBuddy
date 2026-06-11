@@ -26,6 +26,7 @@ class DisplayMode(IntEnum):
     PET = 1
     INFO = 2
     WIFI = 3
+    CONFIG = 4
 
 
 @dataclass
@@ -81,6 +82,8 @@ class AppState:
     ble_secure: bool = False
     approval_mode: bool = False
     species_index: int = 0
+    source_mode: str = "ble"
+    config_sel: int = 0
     tick: int = 0
     wifi_ssid: str = ""
     wifi_ip: str = ""

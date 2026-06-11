@@ -1,14 +1,14 @@
 [Unit]
 Description=OVBuddy web server and Bonjour (mDNS) service
-After=network.target
-Wants=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
 Type=simple
 User=pi
 Group=pi
 WorkingDirectory=/home/pi/ovbuddy
-ExecStart=/usr/bin/python3 /home/pi/ovbuddy/ovbuddy_web.py
+ExecStart=/usr/bin/python3 /home/pi/ovbuddy/ov_buddy/web.py
 Restart=always
 RestartSec=5
 StandardOutput=journal
