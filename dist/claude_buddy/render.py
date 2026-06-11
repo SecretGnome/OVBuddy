@@ -92,6 +92,31 @@ def render_frame(state: AppState) -> Image.Image:
             draw.text((4, 48), f"hi {state.owner_name}", fill=C.WHITE, font=_font(9))
         return img
 
+    if state.display_mode == DisplayMode.WIFI:
+        dot = C.GREEN if state.wifi_ip else C.DIM
+        draw.text((4, 4), "WIFI", fill=C.CYAN, font=_font(10))
+        draw.ellipse((W - 12, 5, W - 4, 13), fill=dot)
+        draw.line((0, 17, W, 17), fill=C.PANEL)
+        y = 22
+        if state.wifi_ssid:
+            ssid = state.wifi_ssid if len(state.wifi_ssid) <= 20 else state.wifi_ssid[:17] + "..."
+            draw.text((4, y), ssid, fill=C.WHITE, font=_font(9))
+        else:
+            draw.text((4, y), "Not connected", fill=C.DIM, font=_font(9))
+        y += 14
+        draw.text((4, y), state.wifi_ip or "no IP", fill=C.GREEN if state.wifi_ip else C.DIM, font=_font(9))
+        y += 14
+        draw.line((0, y + 2, W, y + 2), fill=C.PANEL)
+        y += 8
+        url = state.wifi_url or "ovbuddy.local:8080"
+        if len(url) > 20:
+            draw.text((4, y), url[:20], fill=C.DIM, font=_font(8))
+            y += 11
+            draw.text((4, y), url[20:40], fill=C.DIM, font=_font(8))
+        else:
+            draw.text((4, y), url, fill=C.DIM, font=_font(8))
+        return img
+
     if state.display_mode == DisplayMode.PET:
         try:
             mod = get_species_module(state.species_index)

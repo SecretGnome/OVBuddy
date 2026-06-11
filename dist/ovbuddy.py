@@ -265,9 +265,109 @@ VERSION = "0.0.15"
 # --------------------------
 # CONFIGURATION
 # --------------------------
+# Configuration is split across three files (all live next to this script):
+#   - config.json            : general/device settings (display, wifi/AP, updates, default_app)
+#   - config_ovbuddy.json     : OVBuddy (transit) app settings
+#   - config_claudebuddy.json : ClaudeBuddy app settings
+# In memory we keep a single merged config; persistence routes each key to the
+# correct file based on the categorization below. Reading merges all three and
+# falls back to legacy keys still present in config.json (for migration).
 CONFIG_FILE = "config.json"
-CONFIG_LOCK = threading.Lock()
+CONFIG_FILE_OVBUDDY = "config_ovbuddy.json"
+CONFIG_FILE_CLAUDEBUDDY = "config_claudebuddy.json"
+CONFIG_LOCK = threading.RLock()  # reentrant: load_config may call save_config to seed defaults
 CONFIG_LAST_MODIFIED = 0
+
+# Keys that belong to the OVBuddy (transit) app config file.
+OVBUDDY_CONFIG_KEYS = (
+    "stations",
+    "lines",
+    "refresh_interval",
+    "destination_prefixes_to_remove",
+    "destination_exceptions",
+    "max_departures",
+    "departure_layout",
+    "destination_scroll",
+    "force_scroll",
+    "scroll_speed_factor",
+)
+
+# Keys that belong to the ClaudeBuddy app config file.
+CLAUDEBUDDY_CONFIG_KEYS = (
+    "claude_buddy_device_name",
+    "claude_buddy_species",
+    "claude_buddy_mock_ble",
+    "claude_buddy_source",
+    "claude_buddy_pi_url",
+    "claude_buddy_passcode",
+    "claude_buddy_input",
+)
+
+
+def _config_dir() -> str:
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _config_paths() -> dict:
+    """Map of logical file name -> absolute path for all three config files."""
+    base = _config_dir()
+    return {
+        CONFIG_FILE: os.path.join(base, CONFIG_FILE),
+        CONFIG_FILE_OVBUDDY: os.path.join(base, CONFIG_FILE_OVBUDDY),
+        CONFIG_FILE_CLAUDEBUDDY: os.path.join(base, CONFIG_FILE_CLAUDEBUDDY),
+    }
+
+
+def _config_file_for_key(key: str) -> str:
+    """Return which config file a given key should be persisted to."""
+    if key in OVBUDDY_CONFIG_KEYS:
+        return CONFIG_FILE_OVBUDDY
+    if key in CLAUDEBUDDY_CONFIG_KEYS:
+        return CONFIG_FILE_CLAUDEBUDDY
+    return CONFIG_FILE
+
+
+def _combined_config_mtime():
+    """Combined modification signature across all existing config files."""
+    sig = []
+    for name, path in _config_paths().items():
+        try:
+            sig.append((name, os.path.getmtime(path)))
+        except OSError:
+            sig.append((name, 0.0))
+    return tuple(sig)
+
+
+def _read_merged_config() -> dict:
+    """Read and merge all config files into a single dict.
+
+    Order matters for migration: config.json is read first (legacy single-file
+    deployments keep every key there), then the app-specific files overlay it so
+    their values win once they exist.
+    """
+    merged: dict = {}
+    for name in (CONFIG_FILE, CONFIG_FILE_OVBUDDY, CONFIG_FILE_CLAUDEBUDDY):
+        path = _config_paths()[name]
+        if not os.path.exists(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                merged.update(data)
+        except json.JSONDecodeError as e:
+            print(f"Error parsing {name}: {e}. Ignoring file.")
+        except Exception as e:
+            print(f"Error reading {name}: {e}. Ignoring file.")
+    return merged
+
+
+def _partition_config(full: dict) -> dict:
+    """Split a full config dict into {file_name: {keys for that file}}."""
+    buckets = {CONFIG_FILE: {}, CONFIG_FILE_OVBUDDY: {}, CONFIG_FILE_CLAUDEBUDDY: {}}
+    for key, value in full.items():
+        buckets[_config_file_for_key(key)][key] = value
+    return buckets
 
 # --------------------------
 # WEB UI MODULE SETTINGS
@@ -779,23 +879,22 @@ def load_config(force: bool = False):
             CONFIG_LAST_MODIFIED = 0
             return
 
-        config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), CONFIG_FILE)
+        config_paths = _config_paths()
 
-        # Check if config file exists
-        if not os.path.exists(config_path):
-            print(f"Config file not found, using defaults and creating {CONFIG_FILE}")
-            save_config()  # Create config file with defaults
+        # Check if any config file exists
+        if not any(os.path.exists(p) for p in config_paths.values()):
+            print("Config files not found, using defaults and creating them")
+            save_config()  # Create config files with defaults
             return
-        
+
         try:
-            # Check modification time
-            mtime = os.path.getmtime(config_path)
+            # Check modification time (combined across all config files)
+            mtime = _combined_config_mtime()
             if (not force) and (mtime == CONFIG_LAST_MODIFIED):
                 return  # No changes, skip reload
             CONFIG_LAST_MODIFIED = mtime
 
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config = json.load(f)
+            config = _read_merged_config()
 
             # Validate and load configuration
             STATIONS = config.get("stations", DEFAULT_CONFIG["stations"])
@@ -859,20 +958,18 @@ def load_config(force: bool = False):
             KNOWN_WIFIS = known if isinstance(known, dict) else {}
             _load_config_extras(config)
 
-            print(f"Configuration loaded from {CONFIG_FILE}")
+            print("Configuration loaded from config.json / config_ovbuddy.json / config_claudebuddy.json")
         except json.JSONDecodeError as e:
-            print(f"Error parsing {CONFIG_FILE}: {e}. Using defaults.")
+            print(f"Error parsing configuration: {e}. Using defaults.")
         except Exception as e:
-            print(f"Error loading {CONFIG_FILE}: {e}. Using defaults.")
+            print(f"Error loading configuration: {e}. Using defaults.")
 
 def save_config():
-    """Save current configuration to config.json file"""
-    config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), CONFIG_FILE)
-
+    """Save current configuration, split across the three config files."""
     with CONFIG_LOCK:
         load_web_settings()
         if not _is_module_enabled("config_json"):
-            print("Config.json module is disabled; refusing to write config.json")
+            print("Config.json module is disabled; refusing to write config files")
             return False
 
         config = {
@@ -919,19 +1016,24 @@ def save_config():
         for key in CONFIG_EXTRA_KEYS:
             if key in CONFIG_EXTRA and key not in config:
                 config[key] = CONFIG_EXTRA[key]
-        
+
+        # Route each key to its target file (general / ovbuddy / claudebuddy).
+        buckets = _partition_config(config)
+        paths = _config_paths()
+
         try:
-            with open(config_path, 'w', encoding='utf-8') as f:
-                json.dump(config, f, indent=2, ensure_ascii=False)
-            
-            # Update modification time
+            for name, data in buckets.items():
+                with open(paths[name], 'w', encoding='utf-8') as f:
+                    json.dump(data, f, indent=2, ensure_ascii=False)
+
+            # Update combined modification time
             global CONFIG_LAST_MODIFIED
-            CONFIG_LAST_MODIFIED = os.path.getmtime(config_path)
-            
-            print(f"Configuration saved to {CONFIG_FILE}")
+            CONFIG_LAST_MODIFIED = _combined_config_mtime()
+
+            print("Configuration saved to config.json / config_ovbuddy.json / config_claudebuddy.json")
             return True
         except Exception as e:
-            print(f"Error saving {CONFIG_FILE}: {e}")
+            print(f"Error saving configuration: {e}")
             return False
 
 def get_config_dict():
@@ -1611,7 +1713,7 @@ def perform_update(repo_url, target_version=None, display=None, test_mode=False)
         
         # Get current directory
         current_dir = os.path.dirname(os.path.abspath(__file__))
-        config_path = os.path.join(current_dir, CONFIG_FILE)
+        config_file_names = (CONFIG_FILE, CONFIG_FILE_OVBUDDY, CONFIG_FILE_CLAUDEBUDDY)
         
         # Check if git is available
         render_update_screen(display, "Checking git...", target_version, test_mode)
@@ -1623,13 +1725,16 @@ def perform_update(repo_url, target_version=None, display=None, test_mode=False)
             render_update_screen(display, "Error: git not found", target_version, test_mode)
             return False
         
-        # Backup current config.json
-        config_backup = None
-        if os.path.exists(config_path):
-            render_update_screen(display, "Backing up config...", target_version, test_mode)
-            print(f"Backing up {CONFIG_FILE}...")
-            with open(config_path, 'r', encoding='utf-8') as f:
-                config_backup = f.read()
+        # Backup current config files (preserved across the update)
+        config_backups = {}
+        for name in config_file_names:
+            path = os.path.join(current_dir, name)
+            if os.path.exists(path):
+                render_update_screen(display, "Backing up config...", target_version, test_mode)
+                print(f"Backing up {name}...")
+                with open(path, 'r', encoding='utf-8') as f:
+                    config_backups[name] = f.read()
+        if config_backups:
             print("✓ Configuration backed up")
         
         # Create temporary directory for cloning
@@ -1672,8 +1777,8 @@ def perform_update(repo_url, target_version=None, display=None, test_mode=False)
                 src = os.path.join(dist_path, item)
                 dst = os.path.join(current_dir, item)
                 
-                # Skip config.json - we'll restore it from backup
-                if item == CONFIG_FILE:
+                # Skip config files - we'll restore them from backup
+                if item in config_file_names:
                     continue
                 
                 try:
@@ -1693,12 +1798,13 @@ def perform_update(repo_url, target_version=None, display=None, test_mode=False)
             
             print(f"✓ Updated {files_updated} files/directories")
         
-        # Restore config.json from backup
-        if config_backup:
+        # Restore config files from backup
+        if config_backups:
             render_update_screen(display, "Restoring config...", target_version, test_mode)
-            print(f"Restoring {CONFIG_FILE}...")
-            with open(config_path, 'w', encoding='utf-8') as f:
-                f.write(config_backup)
+            for name, content in config_backups.items():
+                print(f"Restoring {name}...")
+                with open(os.path.join(current_dir, name), 'w', encoding='utf-8') as f:
+                    f.write(content)
             print("✓ Configuration restored")
         
         # Standardized reboot screen (same as manual reboot)
@@ -2333,14 +2439,9 @@ def get_access_point_ui_info():
 
 def render_qr_code(display=None, test_mode=False):
     """Render QR code with web server URL and instructions"""
-    if not QRCODE_AVAILABLE:
-        if test_mode:
-            print("QR code not available (pyqrcode not installed)")
-        return
-    
     if display is None:
         display = TerminalDisplayBackend()
-    
+
     ap_active = is_access_point_mode_active()
     ap_info = get_access_point_ui_info() if ap_active else None
 
@@ -2349,6 +2450,41 @@ def render_qr_code(display=None, test_mode=False):
     import socket
     hostname = socket.gethostname()
     url = f"http://{ap_info['ip']}:8080" if ap_active else f"http://{hostname}.local:8080"
+
+    if not QRCODE_AVAILABLE:
+        print("QR code not available (pyqrcode not installed) — showing text IP screen")
+        if getattr(display, "supports_pil", False):
+            try:
+                wifi_status = get_wifi_status()
+                ssid = safe_ascii(wifi_status.get("ssid") or (ap_info.get("ssid") if ap_info else "") or "")
+                ip = wifi_status.get("ip") or (ap_info.get("ip") if ap_info else "") or get_local_ip() or ""
+                bg_color, fg_color = _qr_fg_bg_colors()
+                display_width = getattr(display, 'width', DISPLAY_WIDTH)
+                display_height = getattr(display, 'height', DISPLAY_HEIGHT)
+                image = _new_oriented_image(bg_color, width=display_width, height=display_height)
+                draw = ImageDraw.Draw(image)
+                w, h = image.size
+                font = ImageFont.load_default()
+                lines = ["Web Config", "", safe_ascii(url), "", ssid or "Not connected", f"{ip}:8080" if ip else "", "", f"v{VERSION}"]
+                y = max(2, (h - len(lines) * 12) // 2)
+                for line in lines:
+                    if not line:
+                        y += 6
+                        continue
+                    draw.text((4, y), line, font=font, fill=fg_color)
+                    y += 12
+                    if y > h - 10:
+                        break
+                image = _apply_display_orientation(image)
+                _show_qr_on_display(display, image)
+            except Exception as e:
+                print(f"ERROR: IP fallback screen failed: {e}")
+        else:
+            wifi_status = get_wifi_status()
+            ip = wifi_status.get("ip") or get_local_ip() or ""
+            display.show_text("OVBuddy", get_local_time_str("%H:%M"),
+                              ["Web Config", "", safe_ascii(url), "", ip + ":8080"], inverted=INVERTED)
+        return
     
     if not getattr(display, "supports_pil", False):
         lines = ["Web Config", "", f"URL: {safe_ascii(url)}"]
@@ -2376,8 +2512,7 @@ def render_qr_code(display=None, test_mode=False):
     # Exception: eInk displays in portrait mode should use LCD layout (centered vertical) instead
     if _is_portrait_orientation() and DISPLAY_TYPE != "eink":
         try:
-            bg_color = 0 if INVERTED else 255
-            fg_color = 255 if INVERTED else 0
+            bg_color, fg_color = _qr_fg_bg_colors()
             display_width = getattr(display, 'width', DISPLAY_WIDTH)
             display_height = getattr(display, 'height', DISPLAY_HEIGHT)
             image = _new_oriented_image(bg_color, width=display_width, height=display_height)
@@ -2418,10 +2553,10 @@ def render_qr_code(display=None, test_mode=False):
                     break
 
             image = _apply_display_orientation(image)
-            display.show_pil(image)
+            _show_qr_on_display(display, image)
             return
         except Exception as e:
-            print(f"Error rendering QR screen (portrait): {e}")
+            print(f"ERROR: QR screen (portrait) failed: {e}")
             # fall through to normal QR renderer
     
     try:
@@ -2456,8 +2591,7 @@ def render_qr_code(display=None, test_mode=False):
                     )
         
         # Get display dimensions
-        bg_color = 0 if INVERTED else 255
-        fg_color = 255 if INVERTED else 0
+        bg_color, fg_color = _qr_fg_bg_colors()
         display_width = getattr(display, 'width', DISPLAY_WIDTH)
         display_height = getattr(display, 'height', DISPLAY_HEIGHT)
         
@@ -2740,11 +2874,154 @@ def render_qr_code(display=None, test_mode=False):
             print(f"Error drawing version: {e}")
         
         image = _apply_display_orientation(image)
-        display.show_pil(image)
+        _show_qr_on_display(display, image)
         print(f"QR code displayed: {url}")
         
     except Exception as e:
-        print(f"Error rendering QR code: {e}")
+        print(f"ERROR: rendering QR code: {e}")
+        import traceback
+        traceback.print_exc()
+
+
+def _qr_fg_bg_colors():
+    """Foreground/background colors for QR/IP screens (RGB tuples on LCD)."""
+    if DISPLAY_TYPE == "lcd":
+        # Dark background on LCD — white QR screens look like a stuck blank panel.
+        return (0, 0, 0), (220, 220, 220)
+    bg_mono = 0 if INVERTED else 255
+    fg_mono = 255 if INVERTED else 0
+    return bg_mono, fg_mono
+
+
+def _show_qr_on_display(display, image):
+    """Push a QR/IP frame to the display backend."""
+    display.show_pil(image, inverted=INVERTED)
+
+
+def wait_for_network_ip(timeout=8.0, poll_interval=0.5):
+    """Wait briefly for WiFi/AP to yield an IP before drawing the boot QR screen."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        ip = get_local_ip()
+        if ip:
+            return ip
+        try:
+            wifi_status = get_wifi_status()
+            if wifi_status.get("connected") and wifi_status.get("ip"):
+                return wifi_status["ip"]
+        except Exception:
+            pass
+        if is_access_point_mode_active():
+            ap_info = get_access_point_ui_info()
+            if ap_info and ap_info.get("ip"):
+                return ap_info["ip"]
+        time.sleep(poll_interval)
+    return get_local_ip() or ""
+
+
+def init_display_hardware(display=None):
+    """Create and initialize the display backend (idempotent if display is passed)."""
+    if display is not None:
+        return display
+
+    display = create_display_backend()
+
+    if isinstance(display, HardwareEinkBackend):
+        print("Initializing eInk display hardware...")
+        max_retries = 5
+        retry_delay = 2
+        for attempt in range(max_retries):
+            try:
+                display.epd.init()
+                display.clear(inverted=INVERTED)
+                print("eInk display initialized and cleared")
+                render_loading_screen(display)
+                return display
+            except Exception as e:
+                error_msg = str(e)
+                if "GPIO busy" in error_msg or "busy" in error_msg.lower():
+                    if attempt < max_retries - 1:
+                        print(f"GPIO pins busy (attempt {attempt + 1}/{max_retries}), waiting {retry_delay}s...")
+                        time.sleep(retry_delay)
+                        try:
+                            display.sleep()
+                        except Exception:
+                            pass
+                        continue
+                    print(f"ERROR: Failed to initialize eInk display after {max_retries} attempts: {e}")
+                    return TerminalDisplayBackend()
+                print(f"ERROR: Failed to initialize eInk display: {e}")
+                return TerminalDisplayBackend()
+
+    if isinstance(display, HardwareLCDBackend):
+        print("Initializing LCD display hardware...")
+        max_retries = 5
+        retry_delay = 2
+        for attempt in range(max_retries):
+            try:
+                # Black clear avoids a full-white flash before the QR screen
+                display.clear(inverted=True)
+                print("LCD display initialized and cleared")
+                render_loading_screen(display)
+                return display
+            except Exception as e:
+                error_msg = str(e)
+                if "GPIO busy" in error_msg or "busy" in error_msg.lower() or "SPI" in error_msg or "OSError" in error_msg:
+                    if attempt < max_retries - 1:
+                        print(f"LCD initialization error (attempt {attempt + 1}/{max_retries}): {e}")
+                        time.sleep(retry_delay)
+                        try:
+                            display = create_display_backend()
+                            if not isinstance(display, HardwareLCDBackend):
+                                return TerminalDisplayBackend()
+                        except Exception as e2:
+                            print(f"Failed to recreate LCD backend: {e2}")
+                        continue
+                    print(f"ERROR: Failed to initialize LCD display after {max_retries} attempts: {e}")
+                    return TerminalDisplayBackend()
+                print(f"ERROR: Failed to initialize LCD display: {e}")
+                return TerminalDisplayBackend()
+
+    if TEST_MODE:
+        print("Running in TEST MODE (no display hardware required)")
+    render_loading_screen(display)
+    return display
+
+
+def run_boot_ip_qr_screen(display=None):
+    """Show the IP/QR web-config screen at boot (all apps). Returns display backend."""
+    load_config(force=True)
+    display = init_display_hardware(display)
+    if QR_CODE_DISPLAY_DURATION <= 0:
+        print("Boot IP/QR screen skipped (qr_code_display_duration is 0)")
+        return display
+
+    print("Waiting for network (up to 8s) before boot IP/QR screen...")
+    ip = wait_for_network_ip(timeout=8.0)
+    if ip:
+        print(f"Network ready: {ip}")
+    else:
+        print("Network not ready yet; showing IP/QR screen anyway (AP mode or configure via web UI)")
+
+    try:
+        render_qr_code(display)
+    except Exception as e:
+        print(f"ERROR: boot IP/QR screen failed: {e}")
+        import traceback
+        traceback.print_exc()
+
+    duration = QR_CODE_DISPLAY_DURATION
+    print(f"Showing boot IP/QR screen for {duration} seconds...")
+    end = time.time() + duration
+    while time.time() < end:
+        try:
+            display.pump()
+        except Exception:
+            pass
+        time.sleep(0.2)
+    print("Boot IP/QR screen complete")
+    return display
+
 
 def render_loading_screen(display=None, test_mode=False):
     """Render loading screen on the e-ink display during startup"""
@@ -2755,8 +3032,11 @@ def render_loading_screen(display=None, test_mode=False):
         return
     
     try:
-        bg_color = 0 if INVERTED else 255
-        fg_color = 255 if INVERTED else 0
+        if DISPLAY_TYPE == "lcd":
+            bg_color, fg_color = (0, 0, 0), (200, 200, 200)
+        else:
+            bg_color = 0 if INVERTED else 255
+            fg_color = 255 if INVERTED else 0
         display_width = getattr(display, 'width', DISPLAY_WIDTH)
         display_height = getattr(display, 'height', DISPLAY_HEIGHT)
         
@@ -2771,8 +3051,8 @@ def render_loading_screen(display=None, test_mode=False):
         
         # Center the text vertically
         text_lines = [
-            "Starting..."
-            " ",
+            "Starting...",
+            "",
         ]
         total_text_height = len(text_lines) * line_height
         start_y = (h - total_text_height) // 2
@@ -4560,6 +4840,11 @@ if FLASK_AVAILABLE:
 
     @app.before_request
     def _require_basic_auth():
+        # Machine-to-machine endpoints have their own auth (X-Claude-Buddy-Passcode); skip Basic Auth.
+        _M2M_PATHS = {"/api/terminal-buddy/heartbeat"}
+        if request.path in _M2M_PATHS:
+            return None
+
         # Allow fully unauthenticated operation if disabled.
         load_web_settings()
         if not _is_module_enabled("web_auth_basic"):
@@ -5573,111 +5858,15 @@ def signal_handler(signum, frame):
     refresh_triggered = True
     print("Refresh signal received!")
 
-def main(test_mode_arg=False, disable_web=False):
-    global refresh_triggered, config_reload_needed, update_triggered, update_target_version
-    
-    # Load configuration from file
-    load_config()
-    
-    # Initialize display backend early (before update check) so we can show update screen.
-    display = create_display_backend()
-
-    if isinstance(display, HardwareEinkBackend):
-        # Initialize Waveshare eInk display with retry logic to handle GPIO busy errors
-        print("Initializing eInk display hardware...")
-        max_retries = 5
-        retry_delay = 2
-
-        for attempt in range(max_retries):
-            try:
-                display.epd.init()
-                display.clear(inverted=INVERTED)
-                print("eInk display initialized and cleared")
-                # Show loading screen immediately
-                render_loading_screen(display)
-                break
-            except Exception as e:
-                error_msg = str(e)
-                if "GPIO busy" in error_msg or "busy" in error_msg.lower():
-                    if attempt < max_retries - 1:
-                        print(f"GPIO pins busy (attempt {attempt + 1}/{max_retries}), waiting {retry_delay}s before retry...")
-                        time.sleep(retry_delay)
-                        try:
-                            display.sleep()
-                        except Exception:
-                            pass
-                        continue
-                    print(f"ERROR: Failed to initialize eInk display after {max_retries} attempts: {e}")
-                    print("GPIO pins appear to be in use by another process.")
-                    print("Try: sudo systemctl stop ovbuddy && sleep 2 && sudo systemctl start ovbuddy")
-                    # Fall back to terminal output so the program keeps running.
-                    display = TerminalDisplayBackend()
-                    break
-                print(f"ERROR: Failed to initialize eInk display: {e}")
-                display = TerminalDisplayBackend()
-                break
-    elif isinstance(display, HardwareLCDBackend):
-        # Initialize LCD display with retry logic to handle SPI/GPIO busy errors
-        print("Initializing LCD display hardware...")
-        max_retries = 5
-        retry_delay = 2
-        
-        for attempt in range(max_retries):
-            try:
-                # Clear the display first to ensure clean state
-                display.clear(inverted=INVERTED)
-                print("LCD display initialized and cleared")
-                # Show loading screen immediately
-                render_loading_screen(display)
-                break
-            except Exception as e:
-                error_msg = str(e)
-                if "GPIO busy" in error_msg or "busy" in error_msg.lower() or "SPI" in error_msg or "OSError" in error_msg:
-                    if attempt < max_retries - 1:
-                        print(f"LCD initialization error (attempt {attempt + 1}/{max_retries}): {e}")
-                        print(f"Waiting {retry_delay}s before retry...")
-                        time.sleep(retry_delay)
-                        # Try to recreate the display backend
-                        try:
-                            display = create_display_backend()
-                            if not isinstance(display, HardwareLCDBackend):
-                                print("Failed to recreate LCD backend, falling back to terminal")
-                                break
-                        except Exception as e2:
-                            print(f"Failed to recreate LCD backend: {e2}")
-                        continue
-                    print(f"ERROR: Failed to initialize LCD display after {max_retries} attempts: {e}")
-                    print("GPIO/SPI pins appear to be in use by another process.")
-                    print("Try: sudo systemctl stop ovbuddy && sleep 2 && sudo systemctl start ovbuddy")
-                    # Fall back to terminal output so the program keeps running.
-                    display = TerminalDisplayBackend()
-                    break
-                else:
-                    # Non-retryable error
-                    print(f"ERROR: Failed to initialize LCD display: {e}")
-                    display = TerminalDisplayBackend()
-                    break
-    else:
-        # Terminal/sim backends don't require initialization.
-        if TEST_MODE:
-            print("Running in TEST MODE (no display hardware required)")
-            print("Set TEST_MODE=0 and OVBUDDY_OUTPUT=hardware to run with display hardware\n")
-        render_loading_screen(display)
-    
-    # Check and clear update status on startup
+def _run_startup_update_check(display, test_mode_arg=False):
+    """Check for GitHub updates and optionally auto-update (may block; run in background)."""
     update_status = get_update_status()
     if update_status.get("update_in_progress"):
-        # If update was marked as in progress but we're starting, it may have been interrupted
-        # Clear it and mark as potentially failed
         print("⚠ Previous update may have been interrupted")
         set_update_status(in_progress=False, success=False)
     elif update_status.get("last_update_success") and update_status.get("last_update_version"):
-        # If last update was successful, we're likely running the new version now
-        # Clear the status (update completed)
         print(f"✓ Last update to v{update_status.get('last_update_version')} was successful")
-        # Don't clear it completely, just mark as not in progress
-    
-    # Check for updates on startup
+
     print("\n" + "="*50)
     print(f"OVBuddy v{VERSION}")
     print("="*50)
@@ -5690,39 +5879,83 @@ def main(test_mode_arg=False, disable_web=False):
                 
                 if perform_update(UPDATE_REPOSITORY_URL, latest_version, display=display, test_mode=test_mode_arg):
                     print("\n✓ Update successful!")
-                print("Reinstalling services and restarting...")
-                
-                # Get current directory (where install-service.sh should be)
-                current_dir = os.path.dirname(os.path.abspath(__file__))
-                install_script = os.path.join(current_dir, "install-service.sh")
-                
-                # Try to reinstall services using install-service.sh (updates service files and restarts both services)
-                services_restarted = False
-                
-                if os.path.exists(install_script):
-                    print("Found install-service.sh, attempting to reinstall services...")
-                    try:
-                        # Check if we're running as a systemd service
-                        result = subprocess.run(['systemctl', 'is-active', 'ovbuddy'], 
-                                              capture_output=True, text=True, timeout=5)
-                        if result.stdout.strip() == 'active':
-                            print("Detected systemd service, running install-service.sh...")
-                            # Run install-service.sh with sudo (requires passwordless sudo)
-                            install_result = subprocess.run(
-                                ['sudo', '-n', 'bash', install_script],
-                                cwd=current_dir,
-                                capture_output=True,
-                                text=True,
-                                timeout=60
-                            )
-                            
-                            if install_result.returncode == 0:
-                                print("✓ Services reinstalled and restarted successfully")
-                                services_restarted = True
-                                # Show rebooting message (standardized)
+                    print("Reinstalling services and restarting...")
+
+                    # Get current directory (where install-service.sh should be)
+                    current_dir = os.path.dirname(os.path.abspath(__file__))
+                    install_script = os.path.join(current_dir, "install-service.sh")
+
+                    # Try to reinstall services using install-service.sh (updates service files and restarts both services)
+                    services_restarted = False
+
+                    if os.path.exists(install_script):
+                        print("Found install-service.sh, attempting to reinstall services...")
+                        try:
+                            result = subprocess.run(['systemctl', 'is-active', 'ovbuddy'],
+                                                  capture_output=True, text=True, timeout=5)
+                            if result.stdout.strip() == 'active':
+                                print("Detected systemd service, running install-service.sh...")
+                                install_result = subprocess.run(
+                                    ['sudo', '-n', 'bash', install_script],
+                                    cwd=current_dir,
+                                    capture_output=True,
+                                    text=True,
+                                    timeout=60
+                                )
+                                if install_result.returncode == 0:
+                                    print("✓ Services reinstalled and restarted successfully")
+                                    services_restarted = True
+                                    render_rebooting_screen(display, test_mode=test_mode_arg)
+                                    time.sleep(2)
+                                    try:
+                                        if not test_mode_arg:
+                                            subprocess.Popen(
+                                                ['sudo', '-n', 'systemctl', 'reboot'],
+                                                stdout=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL,
+                                                start_new_session=True
+                                            )
+                                    finally:
+                                        sys.exit(0)
+                                else:
+                                    print(f"⚠ install-service.sh failed (exit code {install_result.returncode})")
+                                    print(f"stdout: {install_result.stdout}")
+                                    print(f"stderr: {install_result.stderr}")
+                                    print("Falling back to manual service restart...")
+                        except subprocess.TimeoutExpired:
+                            print("⚠ install-service.sh timed out")
+                            print("Falling back to manual service restart...")
+                        except FileNotFoundError:
+                            print("⚠ sudo not available or passwordless sudo not configured")
+                            print("Falling back to manual service restart...")
+                        except Exception as e:
+                            print(f"⚠ Error running install-service.sh: {e}")
+                            print("Falling back to manual service restart...")
+
+                    if not services_restarted:
+                        try:
+                            result = subprocess.run(['systemctl', 'is-active', 'ovbuddy'],
+                                                  capture_output=True, text=True, timeout=5)
+                            if result.stdout.strip() == 'active':
+                                print("Restarting services manually...")
+                                subprocess.run(['sudo', '-n', 'systemctl', 'restart', 'ovbuddy'],
+                                             timeout=10, check=False)
+                                web_check = subprocess.run(['systemctl', 'is-active', 'ovbuddy-web'],
+                                                          capture_output=True, text=True, timeout=5)
+                                if web_check.stdout.strip() == 'active':
+                                    subprocess.run(['sudo', '-n', 'systemctl', 'restart', 'ovbuddy-web'],
+                                                 timeout=10, check=False)
+                                    print("✓ ovbuddy and ovbuddy-web services restarted")
+                                else:
+                                    print("✓ ovbuddy service restarted (ovbuddy-web not active)")
+                                wifi_check = subprocess.run(['systemctl', 'is-active', 'ovbuddy-wifi'],
+                                                           capture_output=True, text=True, timeout=5)
+                                if wifi_check.stdout.strip() == 'active':
+                                    subprocess.run(['sudo', '-n', 'systemctl', 'restart', 'ovbuddy-wifi'],
+                                                 timeout=10, check=False)
+                                    print("✓ ovbuddy-wifi service also restarted")
                                 render_rebooting_screen(display, test_mode=test_mode_arg)
-                                time.sleep(2)  # Give user time to see the message
-                                # Reboot to apply changes cleanly
+                                time.sleep(2)
                                 try:
                                     if not test_mode_arg:
                                         subprocess.Popen(
@@ -5733,71 +5966,12 @@ def main(test_mode_arg=False, disable_web=False):
                                         )
                                 finally:
                                     sys.exit(0)
-                            else:
-                                print(f"⚠ install-service.sh failed (exit code {install_result.returncode})")
-                                print(f"stdout: {install_result.stdout}")
-                                print(f"stderr: {install_result.stderr}")
-                                print("Falling back to manual service restart...")
-                    except subprocess.TimeoutExpired:
-                        print("⚠ install-service.sh timed out")
-                        print("Falling back to manual service restart...")
-                    except FileNotFoundError:
-                        print("⚠ sudo not available or passwordless sudo not configured")
-                        print("Falling back to manual service restart...")
-                    except Exception as e:
-                        print(f"⚠ Error running install-service.sh: {e}")
-                        print("Falling back to manual service restart...")
-                
-                # Fallback: manually restart all services if install-service.sh didn't work
-                if not services_restarted:
-                    try:
-                        result = subprocess.run(['systemctl', 'is-active', 'ovbuddy'], 
-                                              capture_output=True, text=True, timeout=5)
-                        if result.stdout.strip() == 'active':
-                            print("Restarting services manually...")
-                            
-                            # Restart ovbuddy service
-                            subprocess.run(['sudo', '-n', 'systemctl', 'restart', 'ovbuddy'], 
-                                         timeout=10, check=False)
-                            
-                            # Check if ovbuddy-web service exists and restart it too
-                            web_check = subprocess.run(['systemctl', 'is-active', 'ovbuddy-web'], 
-                                                      capture_output=True, text=True, timeout=5)
-                            if web_check.stdout.strip() == 'active':
-                                subprocess.run(['sudo', '-n', 'systemctl', 'restart', 'ovbuddy-web'], 
-                                             timeout=10, check=False)
-                                print("✓ ovbuddy and ovbuddy-web services restarted")
-                            else:
-                                print("✓ ovbuddy service restarted (ovbuddy-web not active)")
-                            
-                            # Check if ovbuddy-wifi service exists and restart it too
-                            wifi_check = subprocess.run(['systemctl', 'is-active', 'ovbuddy-wifi'], 
-                                                       capture_output=True, text=True, timeout=5)
-                            if wifi_check.stdout.strip() == 'active':
-                                subprocess.run(['sudo', '-n', 'systemctl', 'restart', 'ovbuddy-wifi'], 
-                                             timeout=10, check=False)
-                                print("✓ ovbuddy-wifi service also restarted")
-                            
-                            # Show rebooting message (standardized)
-                            render_rebooting_screen(display, test_mode=test_mode_arg)
-                            time.sleep(2)  # Give user time to see the message
-                            # Reboot to apply changes cleanly
-                            try:
-                                if not test_mode_arg:
-                                    subprocess.Popen(
-                                        ['sudo', '-n', 'systemctl', 'reboot'],
-                                        stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL,
-                                        start_new_session=True
-                                    )
-                            finally:
-                                sys.exit(0)
-                    except Exception as e:
-                        print(f"⚠ Could not restart services automatically: {e}")
-                        print("Please restart manually:")
-                        print("  sudo systemctl restart ovbuddy")
-                        print("  sudo systemctl restart ovbuddy-web")
-                        print("  sudo bash install-service.sh  # To update service files")
+                        except Exception as e:
+                            print(f"⚠ Could not restart services automatically: {e}")
+                            print("Please restart manually:")
+                            print("  sudo systemctl restart ovbuddy")
+                            print("  sudo systemctl restart ovbuddy-web")
+                            print("  sudo bash install-service.sh  # To update service files")
                 else:
                     print("\n✗ Update failed, continuing with current version")
             else:
@@ -5809,14 +5983,36 @@ def main(test_mode_arg=False, disable_web=False):
         print(f"Error during update check: {e}")
         print("Continuing with current version...")
     print("="*50 + "\n")
-    
+
+
+def main(test_mode_arg=False, disable_web=False, display=None, skip_boot_qr=False):
+    global refresh_triggered, config_reload_needed, update_triggered, update_target_version
+
+    load_config()
+
+    if display is None:
+        display = init_display_hardware()
+
+    # Don't block the display on GitHub/update checks when launcher already showed boot QR.
+    defer_updates = skip_boot_qr or os.environ.get("OVBUDDY_DEFER_UPDATE_CHECK", "").strip() in ("1", "true", "yes")
+    if defer_updates:
+        print("Deferring startup update check (display first)")
+        threading.Thread(
+            target=_run_startup_update_check,
+            args=(display, test_mode_arg),
+            daemon=True,
+            name="startup-update-check",
+        ).start()
+    else:
+        _run_startup_update_check(display, test_mode_arg)
+
     # Optionally start web server / Bonjour
     if not disable_web:
         start_web_server()
-    
+
     # Set up signal handler for USR1 (refresh trigger)
     signal.signal(signal.SIGUSR1, signal_handler)
-    
+
     if test_mode_arg:
         print("Running with MOCK DATA (--test argument)")
         try:
@@ -6052,10 +6248,12 @@ def main(test_mode_arg=False, disable_web=False):
             # Determine if this is first successful fetch
             is_first_successful = first_successful_fetch == False and is_successful
             
-            # If this is the first refresh, show QR code first
+            # If this is the first refresh, show QR code first (unless launcher already did)
             if is_first_refresh:
-                # Show QR code if duration is > 0
-                if QR_CODE_DISPLAY_DURATION > 0:
+                # Show QR code if duration is > 0 (launcher may have shown it already at boot)
+                if skip_boot_qr:
+                    print("Boot IP/QR screen skipped (already shown by launcher)")
+                elif QR_CODE_DISPLAY_DURATION > 0:
                     try:
                         print("Showing QR code...")
                         render_qr_code(display, test_mode=test_mode_arg)

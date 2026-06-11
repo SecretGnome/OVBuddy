@@ -7,7 +7,7 @@
 # - ovbuddy-web.service (web interface)
 # - ovbuddy-wifi.service (WiFi monitor with AP fallback) [optional]
 
-set -e
+set -euo pipefail
 
 # Check if running as root
 if [ "$EUID" -ne 0 ]; then 
@@ -63,8 +63,19 @@ install_wifi_dependencies() {
     
     if [ -n "$packages_needed" ]; then
         echo "Installing required packages:$packages_needed"
-        apt-get update -qq
-        apt-get install -y $packages_needed
+        if ! ping -c1 -W3 8.8.8.8 >/dev/null 2>&1; then
+            echo -e "${YELLOW}⚠ No network — skipping apt install (hostapd/dnsmasq)${NC}"
+            return 0
+        fi
+        export DEBIAN_FRONTEND=noninteractive
+        timeout 60 apt-get update -qq || {
+            echo -e "${YELLOW}⚠ apt-get update timed out or failed — skipping WiFi package install${NC}"
+            return 0
+        }
+        timeout 120 apt-get install -y $packages_needed || {
+            echo -e "${YELLOW}⚠ apt-get install timed out or failed${NC}"
+            return 0
+        }
         
         # Disable services (managed by wifi-monitor.py)
         systemctl stop hostapd dnsmasq 2>/dev/null || true

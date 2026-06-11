@@ -87,11 +87,25 @@ class TerminalHeartbeatSource:
 
 
 def _load_claude_config(base_dir: str) -> dict:
-    path = os.path.join(base_dir, "config.json")
-    if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
+    """Merge general + ClaudeBuddy config files.
+
+    config.json holds shared/device settings (e.g. lcd_refresh_rate) while
+    config_claudebuddy.json holds the claude_buddy_* keys; the latter overlays
+    the former. Legacy single-file deployments keep every key in config.json,
+    which still works since it is read first.
+    """
+    merged: dict = {}
+    for name in ("config.json", "config_claudebuddy.json"):
+        path = os.path.join(base_dir, name)
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, dict):
+                    merged.update(data)
+            except (json.JSONDecodeError, OSError):
+                pass
+    return merged
 
 
 def _parse_bool(value, default=False) -> bool:
@@ -110,7 +124,7 @@ def _parse_bool(value, default=False) -> bool:
     return default
 
 
-def run():
+def run(display=None, skip_boot_qr=False):
     base_dir = os.path.dirname(os.path.abspath(ovbuddy.__file__))
     os.chdir(base_dir)
     ovbuddy.load_config(force=True)
@@ -143,16 +157,17 @@ def run():
     if mock_ble:
         os.environ["CLAUDE_BUDDY_MOCK_BLE"] = "1"
 
-    display = create_display_backend(
-        ovbuddy.OUTPUT_MODE,
-        test_mode=ovbuddy.TEST_MODE,
-        config_file="config.json",
-        script_dir=base_dir,
-        display_type="lcd",
-        inverted_getter=lambda: ovbuddy.INVERTED,
-        epd_available=ovbuddy.EPD_AVAILABLE,
-        lcd_available=ovbuddy.LCD_AVAILABLE,
-    )
+    if display is None or not isinstance(display, HardwareLCDBackend):
+        display = create_display_backend(
+            ovbuddy.OUTPUT_MODE,
+            test_mode=ovbuddy.TEST_MODE,
+            config_file="config.json",
+            script_dir=base_dir,
+            display_type="lcd",
+            inverted_getter=lambda: ovbuddy.INVERTED,
+            epd_available=ovbuddy.EPD_AVAILABLE,
+            lcd_available=ovbuddy.LCD_AVAILABLE,
+        )
 
     if not isinstance(display, HardwareLCDBackend):
         print(
@@ -161,14 +176,31 @@ def run():
         )
         sys.exit(1)
 
-    if not init_hardware_lcd(
-        display,
-        inverted=ovbuddy.INVERTED,
-        splash_title="ClaudeBuddy",
-        splash_subtitle=state.device_name[:18],
-    ):
-        print("ERROR: Failed to initialize LCD hardware for ClaudeBuddy")
-        sys.exit(1)
+    # When launched via launcher.py the display is already initialized and boot QR was shown.
+    if display is None or not skip_boot_qr:
+        if not init_hardware_lcd(
+            display,
+            inverted=ovbuddy.INVERTED,
+            splash_title="ClaudeBuddy",
+            splash_subtitle=state.device_name[:18],
+        ):
+            print("ERROR: Failed to initialize LCD hardware for ClaudeBuddy")
+            sys.exit(1)
+
+        if ovbuddy.QR_CODE_DISPLAY_DURATION > 0:
+            try:
+                ovbuddy.wait_for_network_ip(timeout=8.0)
+                ovbuddy.render_qr_code(display)
+            except Exception as e:
+                print(f"WARNING: render_qr_code failed: {e}")
+            print(f"Showing IP/QR screen for {ovbuddy.QR_CODE_DISPLAY_DURATION} seconds...")
+            end = time.time() + ovbuddy.QR_CODE_DISPLAY_DURATION
+            while time.time() < end:
+                try:
+                    display.pump()
+                except Exception:
+                    pass
+                time.sleep(0.2)
 
     stats = load_stats(base_dir)
     outbound: list[dict] = []
@@ -214,6 +246,8 @@ def run():
     frame_interval = 1.0 / fps
     status_interval = 2.0
     last_status = 0.0
+    wifi_refresh_interval = 5.0
+    last_wifi_refresh = 0.0
     print(f"ClaudeBuddy started ({display.name}, {fps} FPS, source={source_mode}, mock_ble={mock_ble})")
 
     try:
@@ -240,6 +274,18 @@ def run():
                     img = render_frame(state)
                     display.show_pil(img)
                 last_frame = now
+
+            if now - last_wifi_refresh >= wifi_refresh_interval:
+                try:
+                    import socket
+                    wifi_st = ovbuddy.get_wifi_status()
+                    state.wifi_ssid = str(wifi_st.get("ssid") or "")
+                    state.wifi_ip = str(wifi_st.get("ip") or ovbuddy.get_local_ip() or "")
+                    hostname = socket.gethostname()
+                    state.wifi_url = f"{hostname}.local:8080"
+                except Exception:
+                    pass
+                last_wifi_refresh = now
 
             if now - last_status >= status_interval:
                 if use_terminal and not use_ble:

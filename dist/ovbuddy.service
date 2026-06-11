@@ -1,25 +1,24 @@
 [Unit]
-Description=OVBuddy e-ink display service
+Description=OVBuddy display service
 After=local-fs.target dev-spidev0.0.device
 Wants=local-fs.target dev-spidev0.0.device
+# Skip silently if SPI is not enabled — avoids infinite wait on misconfigured hardware
+ConditionPathExists=/dev/spidev0.0
 
 [Service]
 Type=simple
 User=pi
 Group=pi
 WorkingDirectory=/home/pi/ovbuddy
-# Clean up GPIO pins before starting (releases pins from previous instances)
 ExecStartPre=/usr/bin/python3 /home/pi/ovbuddy/gpio-cleanup.py
-# Add a small delay after cleanup
 ExecStartPre=/bin/sleep 1
-# BlueZ --experimental so LE advertisements include LocalName (Claude-XXXX)
-ExecStartPre=-/usr/bin/sudo -n /bin/bash /home/pi/ovbuddy/setup-claude-ble.sh
+ExecStartPre=-/bin/bash /home/pi/ovbuddy/maybe-setup-claude-ble.sh
 ExecStart=/usr/bin/python3 /home/pi/ovbuddy/launcher.py
 Restart=always
 RestartSec=10
+TimeoutStartSec=30
 StandardOutput=journal
 StandardError=journal
-# Environment variables if needed
 Environment="PYTHONUNBUFFERED=1"
 
 [Install]

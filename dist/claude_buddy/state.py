@@ -25,6 +25,7 @@ class DisplayMode(IntEnum):
     NORMAL = 0
     PET = 1
     INFO = 2
+    WIFI = 3
 
 
 @dataclass
@@ -81,6 +82,9 @@ class AppState:
     approval_mode: bool = False
     species_index: int = 0
     tick: int = 0
+    wifi_ssid: str = ""
+    wifi_ip: str = ""
+    wifi_url: str = ""
 
     def current_persona(self) -> PersonaState:
         if self.one_shot_until and time.time() < self.one_shot_until:

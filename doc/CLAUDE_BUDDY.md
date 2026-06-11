@@ -9,7 +9,7 @@ ClaudeBuddy is a port of [claude-desktop-buddy](https://github.com/anthropics/cl
    - `display_type`: `"lcd"`
 2. Restart the display service: `sudo systemctl restart ovbuddy`
 
-The launcher ([`dist/launcher.py`](../dist/launcher.py)) reads `default_app` on boot and starts either OVBuddy or ClaudeBuddy.
+The launcher ([`dist/launcher.py`](../dist/launcher.py)) shows the IP/QR web-config screen first (same as OVBuddy), then starts either OVBuddy or ClaudeBuddy based on `default_app`.
 
 ## Web UI
 

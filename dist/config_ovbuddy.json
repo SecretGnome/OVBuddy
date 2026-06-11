@@ -1,0 +1,11 @@
+{
+  "stations": ["Zürich, Seebach"],
+  "lines": ["S6", "T14", "T51", "B768"],
+  "refresh_interval": 20,
+  "destination_prefixes_to_remove": ["Zurich ", "Zurich, ", "Zuerich ", "Zuerich, ", "Zürich ", "Zürich, "],
+  "destination_exceptions": ["HB", "Hbf"],
+  "max_departures": 6,
+  "departure_layout": "1row",
+  "destination_scroll": true,
+  "scroll_speed_factor": 1.0
+}

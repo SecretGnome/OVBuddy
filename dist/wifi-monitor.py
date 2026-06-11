@@ -366,7 +366,10 @@ def persist_last_wifi_credentials(ssid):
             if not isinstance(known, dict):
                 known = {}
             entry = known.get(ssid, {}) if isinstance(known.get(ssid, {}), dict) else {}
-            entry["password"] = pwd if pwd is not None else ""
+            # Never overwrite a saved password with an empty string — PSK extraction
+            # often fails (NM stores PSKs in restricted files). Fall back to the
+            # existing entry password, then to last_wifi_password from config.
+            entry["password"] = pwd or entry.get("password") or existing_pwd
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%S")
             entry["last_seen"] = now_iso
             entry["last_connected"] = now_iso
@@ -378,7 +381,7 @@ def persist_last_wifi_credentials(ssid):
 
         if changed:
             save_config(config)
-            logger.info(f"Saved last WiFi: ssid='{ssid}'" + (" (password saved)" if pwd else ""))
+            logger.info(f"Saved last WiFi: ssid='{ssid}'" + (" (password saved)" if (pwd or existing_pwd) else ""))
     except Exception as e:
         logger.warning(f"Could not persist last WiFi credentials: {e}")
 

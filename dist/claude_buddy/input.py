@@ -43,7 +43,7 @@ def handle_input(state: AppState, ev: InputEvent, stats, protocol, species_count
         return
 
     if ev.action == InputAction.NEXT:
-        state.display_mode = DisplayMode((int(state.display_mode) + 1) % 3)
+        state.display_mode = DisplayMode((int(state.display_mode) + 1) % 4)
         return
     if ev.action == InputAction.SCROLL_UP:
         state.msg_scroll = max(0, state.msg_scroll - 1)

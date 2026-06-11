@@ -1,0 +1,8 @@
+{
+  "claude_buddy_device_name": "Claude",
+  "claude_buddy_species": 6,
+  "claude_buddy_mock_ble": false,
+  "claude_buddy_source": "both",
+  "claude_buddy_pi_url": "http://ovbuddy.local:8080",
+  "claude_buddy_passcode": ""
+}

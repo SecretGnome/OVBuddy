@@ -1,22 +1,58 @@
 # Configuration
 
-OVBuddy reads configuration from `config.json` in the same directory as `ovbuddy.py`:
+Configuration lives in **three JSON files** next to `ovbuddy.py` (e.g. in `/home/<user>/ovbuddy/`):
 
-- `/home/<user>/ovbuddy/config.json`
+| File | Scope |
+| --- | --- |
+| `config.json` | General/device settings: display, WiFi/AP, auto-update, `default_app` |
+| `config_ovbuddy.json` | OVBuddy (transit) app settings |
+| `config_claudebuddy.json` | ClaudeBuddy app settings |
 
-The repository ships defaults in `dist/config.json`.
+The repository ships defaults in `dist/config.json`, `dist/config_ovbuddy.json` and `dist/config_claudebuddy.json`.
 
-## Common settings (and defaults)
+In memory the three files are merged into a single configuration; on save, each
+setting is written back to the file that owns it. The web UI continues to expose
+all settings together. For backwards compatibility, keys found in a legacy
+single `config.json` are still read and are migrated into the correct file the
+next time the configuration is saved.
+
+> **SD card deploy** (`scripts/deploy-sd.sh`) always ships `config*.json` and
+> prints the bundled `default_app` before eject. **WiFi**: if `last_wifi_ssid`
+> is set in `dist/config.json`, those credentials are deployed to the Pi;
+> otherwise existing Pi WiFi is preserved. Use `--override-wifi` to always push
+> dist WiFi, or `--preserve-wifi` to always keep the Pi's. Use `--with-config`
+> only to also deploy `web_settings.json`.
+> After boot, check `/boot/firmware/ovbuddy-deploy.log` on the SD card (re-insert
+> in Mac) if the deploy did not apply.
+>
+> **Boot IP/QR screen**: `launcher.py` shows the web-config QR/IP screen for
+> every app before starting OVBuddy or ClaudeBuddy. Duration:
+> `qr_code_display_duration` in `config.json`.
+
+## General/device settings — `config.json` (and defaults)
 
 - `default_app` (string): `"OVBuddy"` or `"ClaudeBuddy"` — which app the display service starts (via `launcher.py`). Changing this requires restarting the `ovbuddy` systemd service. ClaudeBuddy requires `display_type: "lcd"`. See [`doc/CLAUDE_BUDDY.md`](CLAUDE_BUDDY.md).
-- `claude_buddy_device_name` (string): BLE advertisement prefix (default `"Claude"`)
-- `claude_buddy_species` (int): species index 0–17 (default `0`)
+- `display_type` (string): `"eink"` (default) or `"lcd"`
+- `qr_code_display_duration` (seconds): `10`
+- `inverted` (bool): `false`
+- `lcd_refresh_rate` (FPS): `30`
+
+## OVBuddy settings — `config_ovbuddy.json` (and defaults)
+
 - `stations` (array of strings): `["Zürich Saalsporthalle", "Zürich, Saalsporthalle"]`
 - `lines` (array of strings): `["S4", "T13", "T5"]`
 - `refresh_interval` (seconds): `20`
-- `qr_code_display_duration` (seconds): `10`
 - `max_departures` (int): `6`
-- `inverted` (bool): `false`
+- `departure_layout` (string): `"1row"` or `"2row"`
+- `destination_scroll` (bool), `force_scroll` (bool), `scroll_speed_factor` (float)
+- `destination_prefixes_to_remove` (array), `destination_exceptions` (array)
+
+## ClaudeBuddy settings — `config_claudebuddy.json` (and defaults)
+
+- `claude_buddy_device_name` (string): BLE advertisement prefix (default `"Claude"`)
+- `claude_buddy_species` (int): species index 0–17 (default `0`)
+- `claude_buddy_source` (string): `"ble"`, `"terminal"` or `"both"`
+- `claude_buddy_mock_ble` (bool), `claude_buddy_pi_url` (string), `claude_buddy_passcode` (string)
 
 ### Display orientation
 
@@ -47,23 +83,44 @@ These are maintained by the device/web UI:
 
 ## Example
 
+`config.json` (general/device):
+
 ```json
 {
-  "stations": ["Zürich HB"],
-  "lines": ["S4", "T13"],
-  "refresh_interval": 30,
+  "default_app": "OVBuddy",
+  "display_type": "eink",
   "display_orientation": "bottom",
   "use_partial_refresh": false,
-  "max_departures": 6,
   "ap_fallback_enabled": true,
   "ap_ssid": "OVBuddy",
   "ap_password": "password"
 }
 ```
 
-## Note about `dist/config.json`
+`config_ovbuddy.json`:
 
-`dist/config.json` currently includes `config_display_duration`, but the current `dist/ovbuddy.py` does not read that key (it is ignored).
+```json
+{
+  "stations": ["Zürich HB"],
+  "lines": ["S4", "T13"],
+  "refresh_interval": 30,
+  "max_departures": 6
+}
+```
+
+`config_claudebuddy.json`:
+
+```json
+{
+  "claude_buddy_device_name": "Claude",
+  "claude_buddy_species": 0,
+  "claude_buddy_source": "ble"
+}
+```
+
+## Note about `config_display_duration`
+
+`dist/config.json` may include `config_display_duration`, but the current `dist/ovbuddy.py` does not read that key (it is ignored). It is preserved on save so existing files are not stripped.
 
 
 
