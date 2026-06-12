@@ -33,7 +33,7 @@ FORCE_AP_FLAG = "/var/lib/ovbuddy-force-ap"  # Flag file to force AP mode on boo
 CHECK_INTERVAL = 30  # seconds between checks
 DISCONNECT_THRESHOLD = 120  # seconds before switching to AP mode
 AP_CHECK_INTERVAL = 60  # seconds between WiFi scans when in AP mode
-BOOT_CONNECT_TIMEOUT = 60  # seconds to attempt last-known WiFi on boot before AP fallback
+BOOT_CONNECT_TIMEOUT = 120  # seconds to attempt last-known WiFi on boot before AP fallback
 
 # Logging setup
 logging.basicConfig(
@@ -490,6 +490,10 @@ def attempt_connect_to_last_wifi(ssid, password, timeout_seconds=BOOT_CONNECT_TI
             # Select and reconnect
             subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'enable_network', network_id],
                            capture_output=True, text=True, timeout=5)
+            # Persist enabled state so it survives reboot (force-ap-mode.sh may have saved
+            # disabled=1 into the conf; without save_config the network re-disables on boot).
+            subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'save_config'],
+                           capture_output=True, text=True, timeout=5)
             subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'select_network', network_id],
                            capture_output=True, text=True, timeout=5)
             subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'reconnect'],
@@ -913,7 +917,10 @@ def switch_to_client_mode():
             # Re-enable all networks
             logger.info("Re-enabling all WiFi networks...")
             subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'enable_network', 'all'], timeout=5)
-            
+            # Save before reconfigure: reconfigure re-reads the file, so without save_config
+            # the enabled state is lost (force-ap-mode.sh may have saved disabled=1).
+            subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'save_config'], timeout=5, capture_output=True)
+
             # Trigger wpa_supplicant to reconnect
             subprocess.run(['sudo', 'wpa_cli', '-i', 'wlan0', 'reconfigure'], timeout=5)
         
@@ -1022,9 +1029,25 @@ def main():
                 disconnect_start_time = time.time()
                 current_mode = 'client'
             else:
-                logger.info("WiFi not connected at startup (no known WiFi saved)")
+                # No credentials in config.json, but the system WiFi manager (NM /
+                # wpa_supplicant) may have been configured via raspi-config or similar.
+                # Give it the same grace period so it can connect on its own before
+                # we fall back to AP mode.
+                logger.info(
+                    f"WiFi not connected at startup (no known WiFi saved); "
+                    f"allowing {BOOT_CONNECT_TIMEOUT}s for system WiFi manager"
+                )
+                boot_connect_deadline = time.time() + BOOT_CONNECT_TIMEOUT
                 disconnect_start_time = time.time()
                 current_mode = 'client'
+                # For wpa_supplicant: ensure the service is running so it can connect.
+                # (NM is already kicked via ensure_networkmanager_wifi_ready() above.)
+                if wifi_manager == 'wpa_supplicant':
+                    try:
+                        subprocess.run(['sudo', 'systemctl', 'start', 'wpa_supplicant'],
+                                       capture_output=True, timeout=10)
+                    except Exception:
+                        pass
     
     while running:
         try:
@@ -1058,7 +1081,20 @@ def main():
                             if remaining > 0:
                                 logger.info(f"Boot reconnect grace active: {remaining}s remaining before AP fallback")
                                 if wifi_manager == 'networkmanager':
-                                    ensure_networkmanager_wifi_ready()
+                                    # Re-ensure wlan0 is managed and autoconnect is on (idempotent),
+                                    # but do NOT call 'nmcli device connect' here — that interrupts
+                                    # NM's own autoconnect and resets the connection attempt.
+                                    try:
+                                        subprocess.run(['sudo', 'nmcli', 'device', 'set', 'wlan0', 'managed', 'yes'], timeout=10, capture_output=True)
+                                        subprocess.run(['sudo', 'nmcli', 'radio', 'wifi', 'on'], timeout=10, capture_output=True)
+                                    except Exception:
+                                        pass
+                                elif wifi_manager == 'wpa_supplicant' and not boot_known_wifis:
+                                    # System-configured via raspi-config; ensure wpa_supplicant is running
+                                    try:
+                                        subprocess.run(['sudo', 'systemctl', 'start', 'wpa_supplicant'], capture_output=True, timeout=10)
+                                    except Exception:
+                                        pass
                                 # Periodically re-kick connection attempt during boot grace
                                 if boot_known_wifis and (int(disconnect_duration) % 15 == 0):
                                     try:

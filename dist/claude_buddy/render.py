@@ -106,10 +106,14 @@ def render_frame(state: AppState) -> Image.Image:
     persona = state.current_persona()
     hb = state.heartbeat
 
-    if state.approval_mode and hb.prompt:
+    if state.approval_mode:
         draw.rectangle((0, 0, W, H), fill=C.PANEL)
-        tool = str(hb.prompt.get("tool", "?"))
-        hint = str(hb.prompt.get("hint", hb.msg))
+        if hb.prompt:
+            tool = str(hb.prompt.get("tool", "?"))
+            hint = str(hb.prompt.get("hint", hb.msg))
+        else:
+            tool = "tool"
+            hint = hb.msg or "Approve?"
         draw.text((4, 4), "APPROVE?", fill=C.HOT, font=_font(11))
         tool_lines = _wrap_text(tool, 20, 2)
         y = 20

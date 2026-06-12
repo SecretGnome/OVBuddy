@@ -4843,6 +4843,17 @@ def connect_to_wifi(ssid, password=None):
     except Exception as e:
         return {"success": False, "error": f"Connection failed: {str(e)}"}
 
+def _terminal_file_suffix(passcode: str) -> str:
+    """Passcode-namespaced suffix for terminal-buddy IPC files.
+
+    Each paired Buddy uses its own state/permission files so that multiple
+    users on the same network (different passcodes) don't interfere.
+    """
+    if not passcode:
+        return ""
+    return "_" + hashlib.sha256(passcode.encode()).hexdigest()[:8]
+
+
 # --------------------------
 # WEB SERVER
 # --------------------------
@@ -5086,7 +5097,8 @@ if FLASK_AVAILABLE:
                 if provided != expected:
                     return jsonify({"success": False, "error": "Unauthorized"}), 403
             req_id = request.args.get("id", "")
-            decision_path = os.path.join(_DIST_DIR, ".terminal_buddy_permission.json")
+            suffix = _terminal_file_suffix(CLAUDE_BUDDY_PASSCODE)
+            decision_path = os.path.join(_DIST_DIR, f".terminal_buddy_permission{suffix}.json")
             if not os.path.isfile(decision_path):
                 return jsonify({"pending": True})
             with open(decision_path, "r", encoding="utf-8") as f:
@@ -5114,8 +5126,41 @@ if FLASK_AVAILABLE:
             allowed_keys = {"total", "running", "waiting", "msg", "entries", "tokens", "tokens_today", "prompt"}
             heartbeat = {k: data[k] for k in allowed_keys if k in data}
             heartbeat["ts"] = time.time()
-            script_dir = _DIST_DIR
-            state_path = os.path.join(script_dir, ".terminal_buddy_state.json")
+            suffix = _terminal_file_suffix(CLAUDE_BUDDY_PASSCODE)
+            state_path = os.path.join(_DIST_DIR, f".terminal_buddy_state{suffix}.json")
+            permission_path = os.path.join(_DIST_DIR, f".terminal_buddy_permission{suffix}.json")
+            if heartbeat.get("waiting", 0) == 1:
+                # New permission request: remove stale permission decision so the guard below
+                # works correctly for the new approval cycle.
+                try:
+                    os.remove(permission_path)
+                except FileNotFoundError:
+                    pass
+            elif heartbeat.get("waiting", 0) == 0:
+                # Guard: prevent PreToolUse/PostToolUse async hooks that are still in-flight
+                # from overwriting an active waiting=1 permission state before the Pi display
+                # process has a chance to read it.  Lift the guard once the Pi has written
+                # a permission decision (button pressed) or after 70 s (hook timeout + buffer).
+                try:
+                    with open(state_path, "r", encoding="utf-8") as _rf:
+                        old = json.load(_rf)
+                    if old.get("waiting", 0) == 1 and (time.time() - old.get("ts", 0)) < 70:
+                        permission_resolved = False
+                        # Lift guard if Pi wrote a decision (button pressed)
+                        try:
+                            perm_mtime = os.path.getmtime(permission_path)
+                            state_mtime = os.path.getmtime(state_path)
+                            permission_resolved = perm_mtime > state_mtime
+                        except FileNotFoundError:
+                            pass
+                        # Also lift guard on Stop events: total increments, meaning the
+                        # turn ended and the approval was resolved via Claude Code's own UI.
+                        if not permission_resolved and heartbeat.get("total", 0) > old.get("total", 0):
+                            permission_resolved = True
+                        if not permission_resolved:
+                            return jsonify({"success": True})
+                except Exception:
+                    pass
             with open(state_path, "w", encoding="utf-8") as f:
                 json.dump(heartbeat, f)
             return jsonify({"success": True})

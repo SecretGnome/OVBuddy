@@ -588,7 +588,8 @@ def map_event(event_name: str, event: dict) -> dict | None:
     if event_name == "PermissionRequest":
         tool_name = event.get("tool_name", "tool")
         tool_input = event.get("tool_input") or {}
-        tool_use_id = event.get("tool_use_id", "")
+        # PermissionRequest events don't include tool_use_id; generate a unique fallback
+        tool_use_id = event.get("tool_use_id") or f"perm_{int(time.time() * 1000)}"
         state["running"] = 0
         state["waiting"] = 1
         state.setdefault("total", 0)
@@ -671,21 +672,26 @@ def main() -> None:
 
     # For permission requests, poll the Pi for the button decision (up to 55 s)
     if event_name == "PermissionRequest" and pi_url:
-        tool_use_id = event.get("tool_use_id", "")
-        if tool_use_id:
+        perm_id = (heartbeat or {}).get("prompt", {}).get("id", "")
+        if perm_id:
             poll_url = f"{pi_url}/api/terminal-buddy/permission"
             deadline = time.time() + 55
             while time.time() < deadline:
                 try:
                     poll_req = urllib.request.Request(
-                        f"{poll_url}?id={tool_use_id}",
+                        f"{poll_url}?id={perm_id}",
                         headers=headers,
                     )
                     with urllib.request.urlopen(poll_req, timeout=3) as r:
                         data = json.loads(r.read())
                     if not data.get("pending", True):
-                        cc_decision = "allow_once" if data.get("decision") == "once" else "deny"
-                        sys.stdout.write(json.dumps({"decision": cc_decision}) + "\n")
+                        behavior = "allow" if data.get("decision") == "once" else "deny"
+                        sys.stdout.write(json.dumps({
+                            "hookSpecificOutput": {
+                                "hookEventName": "PermissionRequest",
+                                "decision": {"behavior": behavior},
+                            }
+                        }) + "\n")
                         sys.stdout.flush()
                         sys.exit(0)
                 except Exception:

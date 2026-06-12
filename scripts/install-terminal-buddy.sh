@@ -98,13 +98,17 @@ cp "$HOOK_SRC" "$HOOK_DEST"
 chmod +x "$HOOK_DEST"
 echo -e "${GREEN}  ✓ terminal_buddy.py → .claude/hooks/terminal_buddy.py${NC}"
 
-# ── Step 4: merge settings into .claude/settings.json ────────────────────────
+# ── Step 4: merge settings into global ~/.claude/settings.json ───────────────
+# Installing globally so hooks work across ALL projects, not just this one.
+# Never write to a project-level .claude/settings.json — that would duplicate
+# hooks and cause double-firing when global hooks are already configured.
 echo ""
-echo -e "${YELLOW}[4/4] Merging Claude Code settings (.claude/settings.json)...${NC}"
-SETTINGS_FILE="$TARGET_DIR/.claude/settings.json"
+echo -e "${YELLOW}[4/4] Merging Claude Code settings (~/.claude/settings.json)...${NC}"
+GLOBAL_SETTINGS="$HOME/.claude/settings.json"
+mkdir -p "$HOME/.claude"
 
 # Use Python to safely merge — preserves any existing hooks/mcpServers entries
-python3 - "$SETTINGS_FILE" "$BUDDY_HOME/bridge.py" "$HOOKS_DIR/terminal_buddy.py" << 'PYEOF'
+python3 - "$GLOBAL_SETTINGS" "$BUDDY_HOME/bridge.py" "$BUDDY_HOME/terminal_buddy.py" << 'PYEOF'
 import json, sys, os
 
 settings_path = sys.argv[1]
@@ -132,12 +136,12 @@ settings["mcpServers"]["buddy"] = {
 # ── Hooks ─────────────────────────────────────────────────────────────────────
 HOOK_CMD = hook_path
 HOOK_EVENTS = {
-    "SessionStart":     {"type": "command", "command": HOOK_CMD, "timeout": 5},
-    "PreToolUse":       {"type": "command", "command": HOOK_CMD, "timeout": 5, "async": True},
-    "PermissionRequest":{"type": "command", "command": HOOK_CMD, "timeout": 5},
-    "PostToolUse":      {"type": "command", "command": HOOK_CMD, "timeout": 5, "async": True},
-    "Stop":             {"type": "command", "command": HOOK_CMD, "timeout": 5, "async": True},
-    "SessionEnd":       {"type": "command", "command": HOOK_CMD, "timeout": 5},
+    "SessionStart":      {"type": "command", "command": HOOK_CMD, "timeout": 5},
+    "PreToolUse":        {"type": "command", "command": HOOK_CMD, "timeout": 5, "async": True},
+    "PermissionRequest": {"type": "command", "command": HOOK_CMD, "timeout": 60},
+    "PostToolUse":       {"type": "command", "command": HOOK_CMD, "timeout": 5, "async": True},
+    "Stop":              {"type": "command", "command": HOOK_CMD, "timeout": 5, "async": True},
+    "SessionEnd":        {"type": "command", "command": HOOK_CMD, "timeout": 5},
 }
 
 settings.setdefault("hooks", {})
@@ -164,7 +168,7 @@ with open(settings_path, "w") as f:
 print("ok")
 PYEOF
 
-echo -e "${GREEN}  ✓ .claude/settings.json updated${NC}"
+echo -e "${GREEN}  ✓ ~/.claude/settings.json updated (global)${NC}"
 
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""

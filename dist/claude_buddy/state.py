@@ -100,7 +100,7 @@ class AppState:
             self.base_state = PersonaState.SLEEP
             self.ble_connected = False
             return
-        if hb.prompt and hb.waiting > 0:
+        if hb.waiting > 0:
             self.base_state = PersonaState.ATTENTION
             self.approval_mode = True
         elif hb.running > 0:

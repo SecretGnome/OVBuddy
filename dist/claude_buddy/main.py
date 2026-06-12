@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sys
@@ -96,6 +97,13 @@ class TerminalHeartbeatSource:
             return
         self._last_ts = ts
         self._on_heartbeat(Heartbeat.from_dict(data))
+
+
+def _file_suffix(passcode: str) -> str:
+    """Return a filename suffix derived from the passcode so each paired Buddy uses its own files."""
+    if not passcode:
+        return ""
+    return "_" + hashlib.sha256(passcode.encode()).hexdigest()[:8]
 
 
 def _load_claude_config(base_dir: str) -> dict:
@@ -219,18 +227,28 @@ def run(display=None, skip_boot_qr=False):
     stats = load_stats(base_dir)
     outbound: list[dict] = []
     passcode = str(cfg.get("claude_buddy_passcode", getattr(ovbuddy, "CLAUDE_BUDDY_PASSCODE", "")))
+    suffix = _file_suffix(passcode)
+    permission_path = os.path.join(base_dir, f".terminal_buddy_permission{suffix}.json")
 
     def on_send(obj: dict):
         outbound.append(obj)
-        # In terminal mode, persist permission decisions to a file so the Mac hook can poll for them
-        if use_terminal and obj.get("cmd") == "permission":
+        # Always persist permission decisions so the Mac hook can poll for them regardless
+        # of source mode — in BLE mode the hook may have originated the permission request
+        # via HTTP even though heartbeats flow over BLE.
+        if obj.get("cmd") == "permission":
             try:
-                with open(os.path.join(base_dir, ".terminal_buddy_permission.json"), "w", encoding="utf-8") as _f:
+                with open(permission_path, "w", encoding="utf-8") as _f:
                     json.dump(obj, _f)
             except OSError:
                 pass
 
     def on_hb(hb: Heartbeat):
+        # Don't let a no-waiting heartbeat (async PostToolUse, mock-BLE idle, or a BLE
+        # keepalive that arrived while an HTTP-sourced permission is pending) clear an
+        # active approval request before the user presses a button.
+        if state.approval_mode and hb.waiting == 0:
+            state.heartbeat.last_rx = time.time()  # keep fresh to avoid stale timeout
+            return
         state.heartbeat = hb
         state.ble_connected = True
         state.ble_secure = protocol._authenticated
@@ -261,11 +279,12 @@ def run(display=None, skip_boot_qr=False):
     if use_ble:
         ble.start()
 
-    terminal_source: Optional[TerminalHeartbeatSource] = None
-    if use_terminal:
-        state_path = os.path.join(base_dir, ".terminal_buddy_state.json")
-        terminal_source = TerminalHeartbeatSource(state_path, on_hb)
-        terminal_source.start()
+    # Always start the terminal heartbeat source: Claude Code hooks (PermissionRequest,
+    # PreToolUse, etc.) POST to the Pi's Flask endpoint regardless of source_mode, so
+    # we need the poller running even in BLE mode to catch hook-based permission requests.
+    state_path = os.path.join(base_dir, f".terminal_buddy_state{suffix}.json")
+    terminal_source = TerminalHeartbeatSource(state_path, on_hb)
+    terminal_source.start()
 
     hat_pins = cfg.get("claude_buddy_input") if isinstance(cfg.get("claude_buddy_input"), dict) else None
     inputs = LCDHatInput(base_dir, pins=hat_pins)

@@ -21,16 +21,23 @@ def handle_input(
 ):
     if state.screen_off and ev.action != InputAction.SCREEN_TOGGLE:
         return
-    if state.approval_mode and state.heartbeat.prompt:
-        pid = str(state.heartbeat.prompt.get("id", ""))
-        if ev.action == InputAction.APPROVE and pid:
+    if state.approval_mode:
+        prompt = state.heartbeat.prompt
+        pid = str(prompt.get("id", "")) if prompt else ""
+        if ev.action == InputAction.APPROVE:
             protocol.send_permission(pid, "once")
             stats.record_approval(5)
             state.trigger_one_shot(PersonaState.CELEBRATE, 1500)
+            state.heartbeat.prompt = None  # unblock so next heartbeat updates normally
+            state.heartbeat.waiting = 0   # prevent update_persona_from_heartbeat re-arming approval_mode
+            state.approval_mode = False
             return
-        if ev.action == InputAction.DENY and pid:
+        if ev.action == InputAction.DENY:
             protocol.send_permission(pid, "deny")
             stats.record_deny()
+            state.heartbeat.prompt = None
+            state.heartbeat.waiting = 0   # prevent update_persona_from_heartbeat re-arming approval_mode
+            state.approval_mode = False
             return
 
     if ev.action == InputAction.SCREEN_TOGGLE:

@@ -1,6 +1,9 @@
 # OVBuddy
 
-OVBuddy is a Swiss public transport departure display for Raspberry Pi with a Waveshare 2.13" e-ink screen.
+OVBuddy is a Raspberry Pi display project with two modes:
+
+- **OVBuddy** — Swiss public transport departure display on a Waveshare 2.13" e-ink screen
+- **ClaudeBuddy** — An animated desk-pet on a Waveshare 1.44" LCD HAT (128×128 RGB) that mirrors your Claude Desktop or Claude Code session in real time
 
 ![Technical illustration of the device this software can be used on.](assets/device.jpg)
 
@@ -71,7 +74,57 @@ Credentials come from a plain text file on the Pi’s boot partition:
 
 Primary settings live in `/home/<PI_USER>/ovbuddy/config.json` (stations, refresh interval, AP fallback, etc.). Defaults are shipped in `dist/config.json`.
 
-Use `default_app` (`OVBuddy` or `ClaudeBuddy`) to choose which app starts on boot; change it in the web UI under **Application** or in `config.json`. See [`doc/CLAUDE_BUDDY.md`](doc/CLAUDE_BUDDY.md).
+Use `default_app` (`OVBuddy` or `ClaudeBuddy`) to choose which app starts on boot; change it in the web UI under **Application** or in `config.json`.
+
+## ClaudeBuddy
+
+ClaudeBuddy turns the Pi into an animated desk-pet that reflects what Claude is doing — idle, thinking, waiting for approval — live on the 128×128 LCD HAT.
+
+### Enable
+
+In `config.json` (or the web UI **Application** section):
+
+```json
+"default_app": "ClaudeBuddy",
+"display_type": "lcd"
+```
+
+Then restart: `sudo systemctl restart ovbuddy`
+
+### Connect to Claude Desktop (BLE)
+
+ClaudeBuddy advertises over BLE as `Claude-XXXX`. Pair **only from Claude Desktop**:
+
+1. Claude → **Help → Troubleshooting → Enable Developer Mode**
+2. **Developer → Open Hardware Buddy… → Connect**
+3. Select your device (e.g. `Claude-507E`)
+
+### Connect to Claude Code (Terminal Buddy)
+
+Two options — both documented in [`doc/TERMINAL_BUDDY.md`](doc/TERMINAL_BUDDY.md):
+
+| | Option A — BLE bridge | Option B — HTTP hooks |
+|---|---|---|
+| **How** | `tools/mac-bridge/bridge.py` as an MCP server | `.claude/hooks/terminal_buddy.py` via Claude Code hooks |
+| **Approve/deny from Pi** | Yes — buttons feed back to Claude Code | No |
+| **Mac dependency** | `pip3 install bleak` | None (stdlib only) |
+
+**Option A** (recommended): set `claude_buddy_source: "ble"` on the Pi, then add the bridge as an MCP server in `.claude/settings.json` (already present in this repo).
+
+**Option B**: set `claude_buddy_source: "terminal"` on the Pi. Hooks in `.claude/settings.json` POST session state to the Pi's Flask endpoint.
+
+### LCD controls
+
+| Control | Action |
+|---------|--------|
+| Joystick press | Approve permission request |
+| KEY2 | Deny permission request |
+| KEY3 | Toggle screen off |
+| KEY1 short | Cycle display screens |
+| KEY1 long | Open menu |
+| Joystick up/down | Scroll transcript |
+
+See [`doc/CLAUDE_BUDDY.md`](doc/CLAUDE_BUDDY.md) for full setup, pairing troubleshooting, simulator, and species docs.
 
 ## Documentation
 
@@ -83,6 +136,7 @@ Use `default_app` (`OVBuddy` or `ClaudeBuddy`) to choose which app starts on boo
 - [`doc/SIMULATOR.md`](doc/SIMULATOR.md)
 - [`doc/TROUBLESHOOTING.md`](doc/TROUBLESHOOTING.md)
 - [`doc/CLAUDE_BUDDY.md`](doc/CLAUDE_BUDDY.md)
+- [`doc/TERMINAL_BUDDY.md`](doc/TERMINAL_BUDDY.md)
 - [`doc/ZEROCONF_INSTALLATION.md`](doc/ZEROCONF_INSTALLATION.md)
 - [`doc/DBUS_FAST_INSTALLATION.md`](doc/DBUS_FAST_INSTALLATION.md)
 

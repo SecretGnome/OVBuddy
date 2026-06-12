@@ -226,18 +226,9 @@ REMOTE_DIR="/home/${PI_USER}/ovbuddy"
 SSH_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o PreferredAuthentications=password -o PubkeyAuthentication=no"
 SCP_OPTS="-o StrictHostKeyChecking=no -o ConnectTimeout=10 -o PreferredAuthentications=password -o PubkeyAuthentication=no"
 
-# Try to resolve IP if hostname is used
+# Use the hostname directly — ssh/scp on macOS resolve .local via Bonjour natively,
+# so pre-resolving to an IP risks using a stale mDNS-cached address (e.g. old AP-mode IP).
 PI_SSH_HOST="$PI_HOST"
-if [[ "$PI_HOST" == *.local ]]; then
-    HOSTNAME_SHORT=$(echo "$PI_HOST" | sed 's/\.local$//')
-    PI_IP=$(arp -a 2>/dev/null | grep -i "$HOSTNAME_SHORT" | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1)
-    if [ -z "$PI_IP" ]; then
-        PI_IP=$(ping -c 1 -W 1 "$PI_HOST" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1)
-    fi
-    if [ -n "$PI_IP" ] && [[ "$PI_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        PI_SSH_HOST="$PI_IP"
-    fi
-fi
 
 if [ -n "$DEPLOY_FILE" ]; then
     # Single file deployment mode
