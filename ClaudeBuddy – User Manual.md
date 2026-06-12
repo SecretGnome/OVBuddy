@@ -122,13 +122,13 @@ address once connected to Wi-Fi.
    **Access Point Mode**.
 2. On your smartphone or PC, search for a Wi-Fi network named **"OVBuddy"**.
 3. Connect to this network. A configuration page should open automatically.
-   If it doesn't, navigate to `192.168.4.1:8080` or `ovbuddy.local:8080` in
+   If it doesn't, navigate to `192.168.4.1:8080` or `claudebuddy.local:8080` in
    your web browser.
 4. Scan for networks, select your preferred Wi-Fi, and enter the password.
 
 | | |
 |---|---|
-| **Web UI:** `http://ovbuddy.local:8080` | **Default Login:** User: `admin` / Password: `password` |
+| **Web UI:** `http://claudebuddy.local:8080` | **Default Login:** User: `admin` / Password: `password` |
 
 ### Step 3: Pairing with Claude
 
@@ -156,10 +156,25 @@ bash scripts/install-terminal-buddy-standalone.sh
 After the installer finishes, **(re)start Claude Code or Claude Desktop**. The
 BLE bridge launches automatically with every session and scans for the nearest
 ClaudeBuddy device. On first run, macOS will ask for Bluetooth permission —
-grant it. The bridge connects automatically; no PIN or pairing dialog is
-required.
+grant it.
 
-**Optional — if mDNS (`ovbuddy.local`) doesn't resolve on your network:**
+**Connecting via Claude Desktop (BLE):**
+
+ClaudeBuddy does **not** appear in macOS System Settings → Bluetooth. Pair
+exclusively from within the Claude Desktop app:
+
+1. **Help → Troubleshooting → Enable Developer Mode**
+2. **Developer → Open Hardware Buddy…** → **Connect**
+3. Select the device listed as **`Claude-XXXX`** (the last 4 digits of the
+   Pi's Bluetooth MAC address, e.g. `Claude-507E`). Developer Mode must
+   remain enabled for the connection to stay active.
+
+**Connecting via Claude Code (Terminal/HTTP):**
+
+No pairing required — the HTTP hook sends events over Wi-Fi automatically
+once the installer has run.
+
+**Optional — if mDNS (`claudebuddy.local`) doesn't resolve on your network:**
 
 Create `~/.claude-buddy/.env` and add your Pi's IP address:
 
@@ -174,7 +189,7 @@ CLAUDE_BUDDY_PASSCODE=mysecret
 ```
 
 **On the Pi** — set `claude_buddy_source` in `config_claudebuddy.json`
-(or via the web UI at `ovbuddy.local:8080`):
+(or via the web UI at `claudebuddy.local:8080`):
 
 | Value | Behaviour |
 |---|---|
@@ -279,10 +294,15 @@ Navigate with the joystick and confirm with joystick press or KEY1.
   working by checking `~/.claude/settings.json` for `terminal_buddy.py`
   entries under `hooks`.
 
-- **BLE won't connect:** macOS may not have granted Bluetooth permission yet —
-  check System Settings → Privacy & Security → Bluetooth and make sure
-  Terminal (or your IDE) is allowed. Also try toggling Bluetooth off and on to
-  clear stale connections.
+- **BLE won't connect:** ClaudeBuddy does not appear in macOS System
+  Settings → Bluetooth. You must connect from Claude Desktop:
+  **Help → Troubleshooting → Enable Developer Mode**, then
+  **Developer → Open Hardware Buddy… → Connect** and select `Claude-XXXX`.
+  Make sure macOS has granted Bluetooth permission to Claude
+  (System Settings → Privacy & Security → Bluetooth). If you paired before,
+  remove stale `Claude-*` entries from Bluetooth settings and use
+  **Hardware Buddy → Forget**, then reconnect. Developer Mode must remain
+  enabled.
 
 - **`bleak` not found / BLE bridge fails to start:** The installer creates a
   venv at `~/.claude-buddy/venv`. If it failed silently, run manually:
@@ -307,7 +327,7 @@ Navigate with the joystick and confirm with joystick press or KEY1.
   Mode setup again (Step 2). Ensure you're on a 2.4GHz network.
 
 - **Permission approval not reaching Claude Code:** Check that
-  `ovbuddy.local:8080` is reachable from your Mac. The Flask API endpoint
+  `claudebuddy.local:8080` is reachable from your Mac. The Flask API endpoint
   `/api/terminal-buddy/heartbeat` must not require authentication for the
   hooks to work (this is the default configuration).
 

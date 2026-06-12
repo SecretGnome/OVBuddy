@@ -124,6 +124,13 @@
                                         <select id="claude_buddy_species" name="claude_buddy_species"></select>
                                     </div>
                                     <div class="form-group span-2">
+                                        <label>Mac installer <span class="help-icon" title="Download the install scripts to set up the Mac-side bridge and hooks for Claude Desktop (BLE) and Claude Code (Terminal).">ⓘ</span></label>
+                                        <a href="/download/install-scripts.zip" download="claudebuddy-install-scripts.zip" class="btn-download-zip">
+                                            &#x2193;&nbsp; Download install scripts (.zip)
+                                        </a>
+                                        <div class="help-text" style="margin-top: 0.35rem;">Contains <code>install-terminal-buddy-standalone.sh</code> (recommended) and <code>install-terminal-buddy.sh</code>. Unzip and run on your Mac.</div>
+                                    </div>
+                                    <div class="form-group span-2">
                                         <label for="claude_buddy_source">Source mode <span class="help-icon" title="How the Pi receives Claude activity. BLE = Claude Desktop via Bluetooth. Terminal = Claude Code CLI via HTTP hooks. Both = either path can drive the display.">ⓘ</span></label>
                                         <select id="claude_buddy_source" name="claude_buddy_source" onchange="updateClaudeBuddyModeUI()">
                                             <option value="ble">BLE (Claude Desktop)</option>
@@ -134,7 +141,7 @@
                                     <div class="form-group span-2" id="claudeBuddyPiUrlRow" style="display: none;">
                                         <label>Mac setup <span class="help-icon" title="Add these lines to CLAUDE_BUDDY_PI_URL in your Mac .env so terminal hooks know where to send heartbeats.">ⓘ</span></label>
                                         <div class="help-text" style="margin: 0; font-family: monospace; font-size: 0.85em; padding: 0.4rem 0.5rem; background: rgba(0,0,0,0.2); border-radius: 3px;">
-                                            CLAUDE_BUDDY_PI_URL=http://ovbuddy.local:8080<br>
+                                            CLAUDE_BUDDY_PI_URL=http://claudebuddy.local:8080<br>
                                             CLAUDE_BUDDY_PASSCODE=<span id="claudeBuddyPasscodeHint"></span>
                                         </div>
                                     </div>

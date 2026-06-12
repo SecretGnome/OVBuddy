@@ -382,6 +382,30 @@ button.warning:hover {
     color: var(--bg-primary);
 }
 
+a.btn-download-zip {
+    display: inline-block;
+    background-color: transparent;
+    color: var(--text-primary);
+    border: 2px solid var(--border-color);
+    padding: 8px 14px;
+    border-radius: 3px;
+    cursor: pointer;
+    font-family: 'Courier New', 'Consolas', 'Monaco', monospace;
+    font-size: 14px;
+    font-weight: bold;
+    text-transform: uppercase;
+    text-decoration: none;
+    transition: all 0.3s ease;
+    box-shadow: var(--glow);
+}
+
+a.btn-download-zip:hover {
+    background-color: var(--border-color);
+    color: var(--bg-primary);
+    box-shadow: var(--glow-strong);
+    transform: translateY(-2px);
+}
+
 /* Messages */
 .message {
     padding: 15px;

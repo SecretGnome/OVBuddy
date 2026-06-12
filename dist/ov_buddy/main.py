@@ -526,7 +526,7 @@ DEFAULT_CONFIG = {
     "claude_buddy_species": 0,
     "claude_buddy_mock_ble": False,
     "claude_buddy_source": "ble",
-    "claude_buddy_pi_url": "http://ovbuddy.local:8080",
+    "claude_buddy_pi_url": "http://claudebuddy.local:8080",
     "claude_buddy_passcode": "",
 }
 
@@ -2444,11 +2444,12 @@ def render_qr_code(display=None, test_mode=False):
     ap_active = is_access_point_mode_active()
     ap_info = get_access_point_ui_info() if ap_active else None
 
-    # Use AP IP when in AP mode; otherwise use Bonjour hostname.
-    # (In AP mode, mDNS can be unreliable/unsupported on some clients.)
     import socket
     hostname = socket.gethostname()
-    url = f"http://{ap_info['ip']}:8080" if ap_active else f"http://{hostname}.local:8080"
+    # Bonjour URL is always the right address once on normal WiFi.
+    # AP IP is only useful in true AP setup mode (mDNS unreliable for first-time clients).
+    bonjour_url = f"http://{hostname}.local:8080"
+    url = f"http://{ap_info['ip']}:8080" if ap_active else bonjour_url
 
     if not QRCODE_AVAILABLE:
         print("QR code not available (pyqrcode not installed) — showing text IP screen")
@@ -2519,31 +2520,36 @@ def render_qr_code(display=None, test_mode=False):
             w, h = image.size
             font = ImageFont.load_default()
 
-            ssid = ""
-            ip = get_local_ip()
             if ap_active and ap_info:
-                ssid = safe_ascii(ap_info["ssid"])
-                ip = ap_info["ip"] or "192.168.4.1"
+                # True AP setup mode: show credentials needed to connect and configure WiFi.
+                ap_ssid = safe_ascii(ap_info["ssid"])
+                ap_ip = ap_info["ip"] or "192.168.4.1"
+                ap_pwd = ap_info.get("password", "")
+                lines = [
+                    "Setup Wi-Fi",
+                    "",
+                    "1. Connect to:",
+                    ap_ssid,
+                    ap_pwd[:20] if ap_info.get("display_password") and ap_pwd else "",
+                    "2. Open browser:",
+                    safe_ascii(f"{ap_ip}:8080"),
+                    "",
+                    f"v{VERSION}",
+                ]
             else:
-                wifi_status = get_wifi_status()
-                if wifi_status.get("connected") and wifi_status.get("ssid"):
-                    ssid = safe_ascii(wifi_status["ssid"])
-                    if len(ssid) > 20:
-                        ssid = ssid[:17] + "..."
-                    if wifi_status.get("ip"):
-                        ip = wifi_status["ip"]
-
-            lines = [
-                "Web Config",
-                "",
-                f"URL:",
-                safe_ascii(url),
-                "",
-                ssid or 'Not connected',
-                safe_ascii(str(ip)),
-                "",
-                f"v{VERSION}",
-            ]
+                # Normal WiFi mode: always show the Bonjour hostname — reliable regardless of
+                # whether DHCP has assigned an IP yet when this screen is drawn at boot.
+                lines = [
+                    "Web Config",
+                    "",
+                    "Open in browser:",
+                    safe_ascii(f"{hostname}.local:8080"),
+                    "",
+                    "",
+                    "",
+                    "",
+                    f"v{VERSION}",
+                ]
             y = 2
             for line in lines:
                 draw.text((4, y), line, font=font, fill=fg_color)
@@ -4878,7 +4884,7 @@ if FLASK_AVAILABLE:
     def _require_basic_auth():
         # Machine-to-machine endpoints have their own auth (X-Claude-Buddy-Passcode); skip Basic Auth.
         # Public download paths are exempt so the installer can be fetched before auth is configured.
-        _EXEMPT_PATHS = {"/api/terminal-buddy/heartbeat", "/api/terminal-buddy/permission", "/download/install-terminal-buddy.sh"}
+        _EXEMPT_PATHS = {"/api/terminal-buddy/heartbeat", "/api/terminal-buddy/permission", "/download/install-terminal-buddy.sh", "/download/install-scripts.zip"}
         if request.path in _EXEMPT_PATHS:
             return None
 
@@ -5844,6 +5850,27 @@ if FLASK_AVAILABLE:
             content,
             mimetype='text/x-shellscript',
             headers={'Content-Disposition': 'attachment; filename="install-terminal-buddy.sh"'},
+        )
+
+    @app.route('/download/install-scripts.zip', methods=['GET'])
+    def download_install_scripts_zip():
+        """Serve a zip of both ClaudeBuddy Mac-side install scripts."""
+        import io, zipfile
+        scripts = [
+            'install-terminal-buddy-standalone.sh',
+            'install-terminal-buddy.sh',
+        ]
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+            for name in scripts:
+                path = os.path.join(_DIST_DIR, name)
+                if os.path.exists(path):
+                    zf.write(path, name)
+        buf.seek(0)
+        return Response(
+            buf.read(),
+            mimetype='application/zip',
+            headers={'Content-Disposition': 'attachment; filename="claudebuddy-install-scripts.zip"'},
         )
 
 def start_web_server():

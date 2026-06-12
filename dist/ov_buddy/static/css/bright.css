@@ -349,6 +349,24 @@ button.warning:hover {
     background-color: #ffca2c;
 }
 
+a.btn-download-zip {
+    display: inline-block;
+    background-color: #0d6efd;
+    color: #fff;
+    border: none;
+    padding: 8px 14px;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background-color 0.2s ease;
+}
+
+a.btn-download-zip:hover {
+    background-color: #0b5ed7;
+}
+
 /* Messages */
 .message {
     padding: 15px 20px;

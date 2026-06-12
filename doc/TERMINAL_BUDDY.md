@@ -153,7 +153,7 @@ The hook script resolves the Pi URL in this order:
 
 1. `CLAUDE_BUDDY_PI_URL` environment variable
 2. `PI_HOST` from the project `.env` file → `http://<PI_HOST>:8080`
-3. Fallback: `http://ovbuddy.local:8080`
+3. Fallback: `http://claudebuddy.local.:8080`
 
 ### Pi setup
 
@@ -161,7 +161,7 @@ Set `config.json` to terminal source mode:
 
 ```json
 "claude_buddy_source": "terminal",
-"claude_buddy_pi_url": "http://ovbuddy.local:8080"
+"claude_buddy_pi_url": "http://claudebuddy.local.:8080"
 ```
 
 The Pi will automatically force BLE to mock mode when `claude_buddy_source` is `"terminal"`, so the BLE stack doesn't block startup.
@@ -182,7 +182,7 @@ Change in `dist/config.json` on the Pi:
 "claude_buddy_source": "terminal"
 ```
 
-Or via the OVBuddy web UI at `http://ovbuddy.local:8080`.
+Or via the OVBuddy web UI at `http://claudebuddy.local.:8080`.
 
 ---
 
@@ -209,6 +209,6 @@ Or via the OVBuddy web UI at `http://ovbuddy.local:8080`.
 |---|---|
 | Bridge can't find Pi | Make sure `claude_buddy_source: "ble"` and Pi ClaudeBuddy service is running. Check `sudo hciconfig` on Pi. |
 | macOS Bluetooth permission denied | System Settings → Privacy & Security → Bluetooth → allow Terminal (or your Python). |
-| HTTP hooks not reaching Pi | Check `CLAUDE_BUDDY_PI_URL` env var or `PI_HOST` in `.env`. Try `curl -X POST http://ovbuddy.local:8080/api/terminal-buddy/heartbeat -d '{}'`. |
+| HTTP hooks not reaching Pi | Check `CLAUDE_BUDDY_PI_URL` env var or `PI_HOST` in `.env`. Try `curl -X POST http://claudebuddy.local.:8080/api/terminal-buddy/heartbeat -d '{}'`. |
 | LCD stays on SLEEP | Check that `claude_buddy_source` matches the transport you're using and the Pi service is running (`journalctl -u ovbuddy -f`). |
 | Hook script not firing | Verify `.claude/settings.json` is present and `chmod +x .claude/hooks/terminal_buddy.py` has been run. |

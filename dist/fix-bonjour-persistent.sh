@@ -33,12 +33,6 @@ if [ -f /etc/hosts ]; then
     log "✓ Cleaned /etc/hosts"
 fi
 
-# Ensure hostname is set to ovbuddy (if not already)
-CURRENT_HOSTNAME=$(hostname)
-if [ "$CURRENT_HOSTNAME" != "ovbuddy" ]; then
-    hostnamectl set-hostname ovbuddy 2>/dev/null || true
-    log "✓ Set hostname to ovbuddy"
-fi
 
 # IMPORTANT: Do NOT run package installs/updates on boot.
 # If avahi-daemon is missing, log a warning and exit quickly.

@@ -24,7 +24,7 @@ When **ClaudeBuddy** is selected as the default app, the config form hides OVBud
 Optional test input (no hardware):
 
 ```bash
-curl -u admin:password -X POST http://ovbuddy.local:8080/api/claude-buddy/input \
+curl -u admin:password -X POST http://claudebuddy.local:8080/api/claude-buddy/input \
   -H 'Content-Type: application/json' \
   -d '{"action":"approve"}'
 ```
