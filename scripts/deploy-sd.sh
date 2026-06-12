@@ -374,15 +374,50 @@ else
     rm -f "\$CONFIG_OVBUDDY_BACKUP"
 fi
 
-# ── Python dependency check ────────────────────────────────────────────────────
-log "checking Python dependencies..."
-if python3 -c "import flask, PIL, luma.lcd" 2>/dev/null; then
-    log "Python dependencies OK (flask, PIL, luma.lcd)"
-else
-    log "WARNING: some Python dependencies are missing — app may fail to start on next boot"
-    log "  Fix: ssh pi@ovbuddy.local then: cd \$INSTALL_DIR && pip3 install -r requirements.txt"
-    log "  Or: use scripts/deploy.sh over SSH for a full dependency install"
+# ── passwordless sudo (mirrors setup-sd-card.sh firstrun.sh) ──────────────────
+# Ensure the Pi user can run sudo without a password so the first SSH deploy works.
+# deploy.sh will replace this broad rule with granular per-command rules on first run.
+if [[ ! -f /etc/sudoers.d/ovbuddy ]]; then
+    mkdir -p /etc/sudoers.d
+    echo "\$PI_USER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/ovbuddy
+    chmod 0440 /etc/sudoers.d/ovbuddy
+    log "passwordless sudo configured for \$PI_USER"
 fi
+
+# ── package installation service (runs after network is up on next boot) ───────
+# We cannot apt-get/pip here because networking is not yet up (systemd.run runs
+# before network-online.target). Instead, install a one-shot service that fires
+# after networking is available. This mirrors what deploy.sh does over SSH.
+log "creating ovbuddy-packages.service (runs on next boot after network)"
+cat > /etc/systemd/system/ovbuddy-packages.service << 'PKGEOF'
+[Unit]
+Description=OVBuddy Package Installation
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/etc/ovbuddy-packages-done
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Give the network a moment to settle before hitting apt mirrors.
+ExecStartPre=/bin/sleep 10
+# System packages
+ExecStart=/usr/bin/apt-get update -qq
+ExecStart=/usr/bin/apt-get install -y git avahi-daemon bluez bluetooth pi-bluetooth python3 python3-pip python3-pil libopenjp2-7 libtiff6 python3-lgpio python3-gpiozero python3-spidev hostapd dnsmasq
+# Python packages (try break-system-packages first; --user as fallback)
+ExecStart=/bin/bash -c 'pip3 install --break-system-packages flask requests Pillow pyqrcode pypng zeroconf ifaddr lgpio luma.lcd bleak bless 2>/dev/null || pip3 install --user flask requests Pillow pyqrcode pypng zeroconf ifaddr lgpio luma.lcd bleak bless'
+# Enable mDNS so Pi is reachable as *.local
+ExecStart=/bin/systemctl enable --now avahi-daemon
+# Restart app services now that packages are in place
+ExecStart=/bin/bash -c 'systemctl restart ovbuddy 2>/dev/null || true'
+ExecStart=/bin/bash -c 'systemctl restart ovbuddy-web 2>/dev/null || true'
+ExecStart=/bin/touch /etc/ovbuddy-packages-done
+
+[Install]
+WantedBy=multi-user.target
+PKGEOF
+systemctl enable ovbuddy-packages.service
+log "ovbuddy-packages.service enabled"
 
 # ── record deploy stamp ────────────────────────────────────────────────────────
 DEFAULT_APP="?"
@@ -613,7 +648,8 @@ Done. On next boot the Pi will:
   4. Apply WiFi from dist/config.json$( [[ -n "$wifi_ssid" && "$wifi_merge_mode" != "preserve" ]] && echo " ($wifi_ssid)" || echo " (or preserve Pi credentials if unset)" )
   5. Install systemd service units if missing (fresh Pi) or if --with-services was passed
   6. Remove the deploy bundle, restore cmdline.txt, and reboot
-  7. Display should show the IP/QR screen for web config at :8080
+  7. After network connects: install all apt + pip packages (ovbuddy-packages.service)
+  8. Display should show the IP/QR screen for web config at :8080
 
 If WiFi is not configured, connect to the AP (${bundled_app} uses ap_ssid from config).
 
@@ -626,6 +662,43 @@ After boot, re-insert the SD card and read the deploy log:
 
 Safely eject the card and insert it into the Pi.
 EOF
+
+    # ── Mac-side: install bleak for tools/mac-bridge/bridge.py ───────────────
+    echo ""
+    echo "Checking Mac-side Terminal Buddy dependencies..."
+    if ! python3 -c "import bleak" 2>/dev/null; then
+        echo "  Installing bleak (BLE bridge for Claude Code terminal)..."
+        BLEAK_OK=false
+        if command -v uv &>/dev/null; then
+            uv pip install bleak 2>/dev/null && BLEAK_OK=true || true
+        fi
+        if [ "$BLEAK_OK" = false ]; then
+            python3 -m pip install --user bleak 2>/dev/null && BLEAK_OK=true || true
+        fi
+        if [ "$BLEAK_OK" = false ]; then
+            python3 -m pip install --break-system-packages bleak 2>/dev/null && BLEAK_OK=true || true
+        fi
+        if [ "$BLEAK_OK" = false ]; then
+            pip3 install --break-system-packages bleak 2>/dev/null && BLEAK_OK=true || true
+        fi
+        if [ "$BLEAK_OK" = false ]; then
+            BRIDGE_VENV="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../tools/mac-bridge/.venv"
+            if python3 -m venv "$BRIDGE_VENV" 2>/dev/null && "$BRIDGE_VENV/bin/pip" install bleak 2>/dev/null; then
+                BLEAK_OK=true
+                echo "  ℹ bleak installed in local venv: ${BRIDGE_VENV}"
+                echo "    Update your MCP server config to use: ${BRIDGE_VENV}/bin/python"
+            fi
+        fi
+        if [ "$BLEAK_OK" = true ] && python3 -c "import bleak" 2>/dev/null; then
+            echo "  ✓ bleak installed"
+        else
+            echo "  ⚠ Could not install bleak automatically"
+            echo "    Try: pip3 install --break-system-packages bleak"
+            echo "    Or:  uv pip install bleak   (brew install uv)"
+        fi
+    else
+        echo "  ✓ bleak already installed"
+    fi
 }
 
 main "$@"

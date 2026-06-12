@@ -21,6 +21,7 @@ import os
 import sys
 import signal
 import logging
+import hashlib
 from pathlib import Path
 
 # Add dist/ root to sys.path when run as a standalone script
@@ -199,6 +200,25 @@ def get_ap_config():
     }
 
 
+def _is_psk(value: str) -> bool:
+    """Return True if value looks like a 64-hex WPA PSK (not a plaintext passphrase)."""
+    return len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def passphrase_to_psk(ssid: str, passphrase: str) -> str:
+    """Derive the 64-hex WPA PSK from an SSID + passphrase (PBKDF2-SHA1, 4096 rounds).
+
+    Returns the passphrase unchanged if it is already a PSK hash, or empty if blank.
+    This matches the algorithm used by wpa_passphrase(8).
+    """
+    if not passphrase:
+        return passphrase
+    if _is_psk(passphrase):
+        return passphrase
+    raw = hashlib.pbkdf2_hmac("sha1", passphrase.encode(), ssid.encode(), 4096, 32)
+    return raw.hex()
+
+
 def get_last_wifi_config():
     """Get last-known WiFi credentials from config.json (saved by ovbuddy web UI)."""
     config = load_config()
@@ -359,6 +379,8 @@ def persist_last_wifi_credentials(ssid):
         if not pwd:
             pwd = _extract_wpa_supplicant_psk(ssid)
 
+        if pwd:
+            pwd = passphrase_to_psk(ssid, pwd)
         if pwd and pwd != existing_pwd:
             config["last_wifi_password"] = pwd
             changed = True
@@ -372,7 +394,9 @@ def persist_last_wifi_credentials(ssid):
             # Never overwrite a saved password with an empty string — PSK extraction
             # often fails (NM stores PSKs in restricted files). Fall back to the
             # existing entry password, then to last_wifi_password from config.
-            entry["password"] = pwd or entry.get("password") or existing_pwd
+            # All stored values are PSK hashes; hash the fallback if it's still plaintext.
+            fallback = entry.get("password") or existing_pwd
+            entry["password"] = pwd or (passphrase_to_psk(ssid, fallback) if fallback else "")
             now_iso = time.strftime("%Y-%m-%dT%H:%M:%S")
             entry["last_seen"] = now_iso
             entry["last_connected"] = now_iso

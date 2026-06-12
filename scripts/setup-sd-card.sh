@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# Script to setup an SD card with Raspberry Pi OS Lite for OVBuddy
-# This script helps prepare an SD card for Raspberry Pi Zero W 1.1
+# Script to setup an SD card with Raspberry Pi OS for OVBuddy
+# Supported models: Pi Zero W, Pi Zero 2 W, Pi 3, Pi 4, Pi 5
 
 set -e
 
@@ -20,17 +20,23 @@ Usage:
   ./setup-sd-card.sh
 
 Automation / non-interactive options:
-  --disk <diskN>        Target disk identifier (example: disk2)
-  --yes                 Skip confirmations (requires --disk for safety)
-  --method <1|2>        Setup method: 1 = Automated CLI, 2 = Manual GUI (Raspberry Pi Imager)
-  --pi-model <zero|4>   Raspberry Pi model: zero (Pi Zero W) or 4 (Pi 4) [default: zero]
-  --os-variant <lite|full> OS variant: lite or full [default: lite]
-  -h, --help            Show this help
+  --disk <diskN>              Target disk identifier (example: disk2)
+  --yes                       Skip confirmations (requires --disk for safety)
+  --method <1|2>              Setup method: 1 = Automated CLI, 2 = Manual GUI (Raspberry Pi Imager)
+  --pi-model <zero|zero2w|4|5> Raspberry Pi model [default: zero]
+                                zero    = Pi Zero W (32-bit only)
+                                zero2w  = Pi Zero 2 W (32 or 64-bit)
+                                4       = Pi 3 / 4 (32 or 64-bit)
+                                5       = Pi 5 (64-bit only)
+  --os-variant <lite|full>    OS variant: lite or full [default: lite]
+  -h, --help                  Show this help
 
 Notes:
   - If `.env` exists, WiFi/hostname/user/password are loaded from it.
   - The automated CLI method is destructive: it will erase the target disk.
-  - Pi Zero W uses 32-bit images, Pi 4 can use 32-bit or 64-bit (defaults to 64-bit for full, 32-bit for lite)
+  - Pi Zero W is 32-bit only; Pi Zero 2 W, Pi 3/4/5 support 64-bit.
+  - Pi 5 requires 64-bit (arm64) — 32-bit images are not supported.
+  - All images are Raspberry Pi OS Bookworm (oldstable) for maximum compatibility.
 EOF
 }
 
@@ -81,7 +87,7 @@ done
 
 echo -e "${BLUE}╔════════════════════════════════════════════════════════════╗${NC}"
 echo -e "${BLUE}║          OVBuddy SD Card Setup Helper                      ║${NC}"
-echo -e "${BLUE}║     Supports Pi Zero W and Pi 4, Lite and Full OS         ║${NC}"
+echo -e "${BLUE}║  Supports Pi Zero W, Zero 2 W, Pi 3/4/5, Lite and Full   ║${NC}"
 echo -e "${BLUE}╚════════════════════════════════════════════════════════════╝${NC}"
 echo ""
 
@@ -103,26 +109,27 @@ echo ""
 PI_MODEL=""
 if [[ -n "$PI_MODEL_ARG" ]]; then
     PI_MODEL="$PI_MODEL_ARG"
-    if [[ "$PI_MODEL" != "zero" && "$PI_MODEL" != "4" ]]; then
-        echo -e "${RED}Error: --pi-model must be 'zero' or '4'${NC}"
+    if [[ "$PI_MODEL" != "zero" && "$PI_MODEL" != "zero2w" && "$PI_MODEL" != "4" && "$PI_MODEL" != "5" ]]; then
+        echo -e "${RED}Error: --pi-model must be 'zero', 'zero2w', '4', or '5'${NC}"
         exit 1
     fi
 else
     echo -e "${BLUE}Select Raspberry Pi model:${NC}"
-    echo "  1. Raspberry Pi Zero W (32-bit only)"
-    echo "  2. Raspberry Pi 4 (32-bit or 64-bit)"
+    echo "  1. Raspberry Pi Zero W       (32-bit only, ARMv6)"
+    echo "  2. Raspberry Pi Zero 2 W     (32 or 64-bit, ARMv8)"
+    echo "  3. Raspberry Pi 3 / 4        (32 or 64-bit)"
+    echo "  4. Raspberry Pi 5            (64-bit only)"
     echo ""
-    read -p "Enter choice (1 or 2, default: 1): " PI_CHOICE
+    read -p "Enter choice (1-4, default: 1): " PI_CHOICE
     PI_CHOICE=${PI_CHOICE:-1}
-    
-    if [[ "$PI_CHOICE" == "1" ]]; then
-        PI_MODEL="zero"
-    elif [[ "$PI_CHOICE" == "2" ]]; then
-        PI_MODEL="4"
-    else
-        echo -e "${RED}Invalid choice. Exiting.${NC}"
-        exit 1
-    fi
+
+    case "$PI_CHOICE" in
+        1) PI_MODEL="zero"   ;;
+        2) PI_MODEL="zero2w" ;;
+        3) PI_MODEL="4"      ;;
+        4) PI_MODEL="5"      ;;
+        *) echo -e "${RED}Invalid choice. Exiting.${NC}"; exit 1 ;;
+    esac
     echo ""
 fi
 
@@ -154,36 +161,53 @@ else
 fi
 
 # Determine architecture based on Pi model and OS variant
-# Pi Zero W: 32-bit only (armhf)
-# Pi 4: 64-bit for full (arm64), 32-bit for lite (armhf) by default, but allow 64-bit lite too
+# Pi Zero W:    32-bit only (ARMv6, no 64-bit support)
+# Pi Zero 2 W:  32 or 64-bit (ARMv8, defaults to 32-bit for compatibility)
+# Pi 3 / 4:    32 or 64-bit (defaults to arm64 for full, armhf for lite)
+# Pi 5:         64-bit only (32-bit images unsupported)
 ARCH="armhf"
-if [[ "$PI_MODEL" == "4" && "$OS_VARIANT" == "full" ]]; then
-    # Pi 4 Full defaults to 64-bit
-    ARCH="arm64"
-elif [[ "$PI_MODEL" == "4" && "$OS_VARIANT" == "lite" ]]; then
-    # Pi 4 Lite: ask if user wants 64-bit
-    if [[ -z "$OS_VARIANT_ARG" ]]; then
-        echo -e "${BLUE}Select architecture for Pi 4 Lite:${NC}"
-        echo "  1. 32-bit (armhf) - recommended for compatibility"
-        echo "  2. 64-bit (arm64) - better performance"
-        echo ""
-        read -p "Enter choice (1 or 2, default: 1): " ARCH_CHOICE
-        ARCH_CHOICE=${ARCH_CHOICE:-1}
-        
-        if [[ "$ARCH_CHOICE" == "2" ]]; then
-            ARCH="arm64"
-        fi
-        echo ""
-    else
-        # Non-interactive: default to 32-bit for lite
-        ARCH="armhf"
+
+_ask_arch() {
+    local label="$1" default="${2:-1}"
+    if [[ -n "$OS_VARIANT_ARG" ]]; then
+        # Non-interactive: keep default
+        return
     fi
+    echo -e "${BLUE}Select architecture for ${label}:${NC}"
+    echo "  1. 32-bit (armhf)"
+    echo "  2. 64-bit (arm64) - better performance"
+    echo ""
+    read -p "Enter choice (1 or 2, default: ${default}): " ARCH_CHOICE
+    ARCH_CHOICE=${ARCH_CHOICE:-$default}
+    [[ "$ARCH_CHOICE" == "2" ]] && ARCH="arm64"
+    echo ""
+}
+
+if [[ "$PI_MODEL" == "zero" ]]; then
+    ARCH="armhf"  # ARMv6 — no 64-bit support
+elif [[ "$PI_MODEL" == "zero2w" ]]; then
+    _ask_arch "Pi Zero 2 W" 1  # default 32-bit for broadest compatibility
+elif [[ "$PI_MODEL" == "4" ]]; then
+    if [[ "$OS_VARIANT" == "full" ]]; then
+        ARCH="arm64"  # Full defaults to 64-bit
+    else
+        _ask_arch "Pi 3/4 Lite" 1
+    fi
+elif [[ "$PI_MODEL" == "5" ]]; then
+    ARCH="arm64"  # Pi 5 only supports 64-bit
 fi
 
 # Display selection summary
+case "$PI_MODEL" in
+    zero)   PI_MODEL_LABEL="Pi Zero W"   ;;
+    zero2w) PI_MODEL_LABEL="Pi Zero 2 W" ;;
+    4)      PI_MODEL_LABEL="Pi 3 / 4"    ;;
+    5)      PI_MODEL_LABEL="Pi 5"        ;;
+    *)      PI_MODEL_LABEL="$PI_MODEL"   ;;
+esac
 echo -e "${GREEN}Selected configuration:${NC}"
-echo "  Pi Model: Raspberry Pi $([ "$PI_MODEL" == "zero" ] && echo "Zero W" || echo "4")"
-echo "  OS Variant: $([ "$OS_VARIANT" == "lite" ] && echo "Lite" || echo "Full")"
+echo "  Pi Model:     Raspberry Pi ${PI_MODEL_LABEL}"
+echo "  OS Variant:   $([ "$OS_VARIANT" == "lite" ] && echo "Lite" || echo "Full")"
 echo "  Architecture: $ARCH"
 echo ""
 
@@ -387,58 +411,44 @@ if [[ "$SETUP_METHOD" == "1" ]]; then
     # Set trap for cleanup on exit, interrupt, or error
     trap cleanup EXIT INT TERM
     
-    # Determine image URL and SHA256 based on selections
-    # Note: SHA256 checksums need to be updated when new images are released
-    # For now, we'll use the latest images and note that checksums may need updating
+    # Determine image URL based on selections; checksum is fetched live from raspberrypi.com
     IMAGE_FILE="$TEMP_DIR/raspios.img.xz"
-    
+
     # Build image URL based on variant and architecture
     if [[ "$OS_VARIANT" == "lite" ]]; then
         if [[ "$ARCH" == "armhf" ]]; then
-            # 32-bit Lite
             IMAGE_URL="https://downloads.raspberrypi.com/raspios_oldstable_lite_armhf_latest"
-            IMAGE_SHA256="2a6ff6474218e5e83b6448771e902a4e5e06a86b9604b3b02f8d69ccc5bfb47b"
             OS_DESC="Lite (32-bit)"
         else
-            # 64-bit Lite
             IMAGE_URL="https://downloads.raspberrypi.com/raspios_oldstable_lite_arm64_latest"
-            # Note: Update SHA256 when you verify the download
-            IMAGE_SHA256=""  # Will skip verification if empty
             OS_DESC="Lite (64-bit)"
         fi
     else
-        # Full OS
         if [[ "$ARCH" == "armhf" ]]; then
-            # 32-bit Full
             IMAGE_URL="https://downloads.raspberrypi.com/raspios_oldstable_armhf_latest"
-            # Note: Update SHA256 when you verify the download
-            IMAGE_SHA256=""  # Will skip verification if empty
             OS_DESC="Full (32-bit)"
         else
-            # 64-bit Full
             IMAGE_URL="https://downloads.raspberrypi.com/raspios_oldstable_arm64_latest"
-            # Note: Update SHA256 when you verify the download
-            IMAGE_SHA256=""  # Will skip verification if empty
             OS_DESC="Full (64-bit)"
         fi
     fi
-    
+
     echo ""
     echo -e "${YELLOW}Downloading Raspberry Pi OS ${OS_DESC}...${NC}"
-    echo "Release: Debian Bookworm"
-    echo "Compatible with: Raspberry Pi $([ "$PI_MODEL" == "zero" ] && echo "Zero W" || echo "4")"
+    echo "Release: Debian Bookworm (oldstable)"
+    echo "Compatible with: Raspberry Pi ${PI_MODEL_LABEL}"
     echo "This may take several minutes depending on your connection."
     echo ""
-    
+
     if ! curl -L -o "$IMAGE_FILE" --progress-bar "$IMAGE_URL"; then
         echo -e "${RED}Error: Failed to download image.${NC}"
         exit 1
     fi
-    
+
     echo ""
     echo -e "${GREEN}✓ Download complete${NC}"
     echo ""
-    
+
     # Get uncompressed size for progress bar (not for validation - hash check is sufficient)
     # xz -l outputs format like: "4,567.8 MiB" - fields 5 and 6 contain number and unit
     UNCOMPRESSED_BYTES=""
@@ -451,29 +461,38 @@ if [[ "$SETUP_METHOD" == "1" ]]; then
             if [[ -n "$UNCOMPRESSED_NUM" && -n "$UNCOMPRESSED_UNIT" ]]; then
                 # Convert to bytes using awk (works without bc)
                 case "$UNCOMPRESSED_UNIT" in
-                    *[Kk][Ii]*[Bb]*) 
+                    *[Kk][Ii]*[Bb]*)
                         UNCOMPRESSED_BYTES=$(awk "BEGIN {printf \"%.0f\", $UNCOMPRESSED_NUM * 1024}")
                         ;;
-                    *[Mm][Ii]*[Bb]*) 
+                    *[Mm][Ii]*[Bb]*)
                         UNCOMPRESSED_BYTES=$(awk "BEGIN {printf \"%.0f\", $UNCOMPRESSED_NUM * 1024 * 1024}")
                         ;;
-                    *[Gg][Ii]*[Bb]*) 
+                    *[Gg][Ii]*[Bb]*)
                         UNCOMPRESSED_BYTES=$(awk "BEGIN {printf \"%.0f\", $UNCOMPRESSED_NUM * 1024 * 1024 * 1024}")
                         ;;
-                    *[Tt][Ii]*[Bb]*) 
+                    *[Tt][Ii]*[Bb]*)
                         UNCOMPRESSED_BYTES=$(awk "BEGIN {printf \"%.0f\", $UNCOMPRESSED_NUM * 1024 * 1024 * 1024 * 1024}")
                         ;;
-                    *) 
+                    *)
                         UNCOMPRESSED_BYTES=$(awk "BEGIN {printf \"%.0f\", $UNCOMPRESSED_NUM}")
                         ;;
                 esac
             fi
         fi
     fi
-    
-    # Verify SHA256 checksum (if available)
+
+    # Verify SHA256 — fetch the expected hash from raspberrypi.com alongside the image.
+    # This avoids stale hardcoded hashes every time a new OS image is published.
+    echo -e "${YELLOW}Verifying image integrity...${NC}"
+    IMAGE_SHA256=""
+    SHA256_URL="${IMAGE_URL}.sha256"
+    SHA256_RAW=$(curl -fsSL "$SHA256_URL" 2>/dev/null || true)
+    if [[ -n "$SHA256_RAW" ]]; then
+        # The file contains "<hash>  <filename>" — take only the hash field
+        IMAGE_SHA256=$(echo "$SHA256_RAW" | awk '{print $1}')
+    fi
+
     if [[ -n "$IMAGE_SHA256" ]]; then
-        echo -e "${YELLOW}Verifying image integrity...${NC}"
         if command -v shasum &> /dev/null; then
             DOWNLOADED_SHA256=$(shasum -a 256 "$IMAGE_FILE" | awk '{print $1}')
         elif command -v sha256sum &> /dev/null; then
@@ -482,7 +501,7 @@ if [[ "$SETUP_METHOD" == "1" ]]; then
             echo -e "${YELLOW}Warning: Neither shasum nor sha256sum found. Skipping checksum verification.${NC}"
             DOWNLOADED_SHA256="$IMAGE_SHA256"
         fi
-        
+
         if [[ "$DOWNLOADED_SHA256" != "$IMAGE_SHA256" ]]; then
             echo -e "${RED}Error: SHA256 checksum mismatch!${NC}"
             echo "Expected: $IMAGE_SHA256"
@@ -491,12 +510,12 @@ if [[ "$SETUP_METHOD" == "1" ]]; then
             echo "The downloaded file may be corrupted. Please try again."
             exit 1
         fi
-        
+
         echo -e "${GREEN}✓ Image integrity verified${NC}"
         echo ""
     else
-        echo -e "${YELLOW}⚠ SHA256 checksum not configured for this image variant.${NC}"
-        echo -e "${YELLOW}  Skipping integrity check. Please verify the download manually if needed.${NC}"
+        echo -e "${YELLOW}⚠ Could not fetch checksum from ${SHA256_URL}${NC}"
+        echo -e "${YELLOW}  Skipping integrity check — proceeding with unverified image.${NC}"
         echo ""
     fi
     
@@ -926,7 +945,7 @@ ConditionPathExists=!/etc/ovbuddy-postboot-done
 Type=oneshot
 ExecStartPre=/bin/sleep 10
 ExecStart=/usr/bin/apt-get update -qq
-ExecStart=/usr/bin/apt-get install -y git avahi-daemon python3-pil python3-numpy python3-gpiozero python3-spidev python3-rpi.gpio
+ExecStart=/usr/bin/apt-get install -y git avahi-daemon python3-pil libopenjp2-7 libtiff6 python3-gpiozero python3-lgpio python3-spidev
 ExecStart=/bin/systemctl enable avahi-daemon
 ExecStart=/bin/systemctl start avahi-daemon
 # Best-effort: show an on-screen "ready" signal; never block boot on display errors.
@@ -940,6 +959,16 @@ POSTBOOTEOF
 
 # Enable the service to run on next boot (after WiFi is up)
 systemctl enable ovbuddy-postboot.service
+
+# Pre-configure passwordless sudo so the first deploy works without manual intervention.
+# deploy.sh will replace this with granular per-command rules on first run.
+mkdir -p /etc/sudoers.d
+echo "USERNAME_PLACEHOLDER ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/ovbuddy
+chmod 0440 /etc/sudoers.d/ovbuddy
+
+# Remove credential files from the boot partition — they are no longer needed
+# once the system is configured, and the FAT partition is readable without auth.
+rm -f "$BOOT_MNT/wpa_supplicant.conf" "$BOOT_MNT/userconf.txt"
 
 # Clean up firstrun.sh and reboot
 rm -f "$BOOT_MNT/firstrun.sh"
@@ -1018,7 +1047,7 @@ FIRSTRUN_EOF
     echo ""
     echo "Your SD card is ready! Next steps:"
     echo ""
-    echo "1. Insert the SD card into your Raspberry Pi $([ "$PI_MODEL" == "zero" ] && echo "Zero W" || echo "4")"
+    echo "1. Insert the SD card into your Raspberry Pi ${PI_MODEL_LABEL}"
     echo "2. Power on the Pi"
     echo ""
     echo "   First boot (2-3 minutes):"
@@ -1081,11 +1110,7 @@ else
     echo "1. Launch Raspberry Pi Imager"
     echo ""
     echo "2. Click 'CHOOSE DEVICE' and select:"
-    if [[ "$PI_MODEL" == "zero" ]]; then
-        echo "   → Raspberry Pi Zero W"
-    else
-        echo "   → Raspberry Pi 4"
-    fi
+    echo "   → Raspberry Pi ${PI_MODEL_LABEL}"
     echo ""
     echo "3. Click 'CHOOSE OS' and select:"
     echo "   → Raspberry Pi OS (other)"
@@ -1102,7 +1127,7 @@ else
             echo "   → Raspberry Pi OS (64-bit) - with desktop"
         fi
     fi
-    echo "   → Latest version (Bookworm)"
+    echo "   → Raspberry Pi OS Bookworm (oldstable) — use this for OVBuddy compatibility"
     echo ""
     echo "4. Click 'CHOOSE STORAGE' and select your SD card"
     echo ""
@@ -1131,7 +1156,7 @@ else
     echo ""
     echo "8. Wait for the write and verification to complete"
     echo ""
-    echo "9. Eject the SD card and insert it into your Raspberry Pi Zero W"
+    echo "9. Eject the SD card and insert it into your Raspberry Pi ${PI_MODEL_LABEL}"
     echo ""
     echo "10. Power on the Raspberry Pi and wait for it to boot (first boot takes longer)"
     echo ""

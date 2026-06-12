@@ -363,6 +363,14 @@ else
         echo "  → claude_buddy/ (directory)"
         sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/claude_buddy" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
     fi
+    if [ -d "$DIST_DIR/ov_buddy" ]; then
+        echo "  → ov_buddy/ (directory)"
+        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/ov_buddy" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
+    fi
+    if [ -d "$DIST_DIR/core" ]; then
+        echo "  → core/ (directory)"
+        sshpass -p "$PI_PASSWORD" scp $SCP_OPTS -r "$DIST_DIR/core" "${PI_USER}@${PI_SSH_HOST}:${REMOTE_DIR}/"
+    fi
 
     # Make scripts executable
     echo ""
@@ -400,7 +408,7 @@ if [ "$DEPLOY_MAIN_ONLY" != true ]; then
         # Install system packages if python3 or pip3 is missing
         if [ "$PYTHON3_INSTALLED" = "false" ] || [ "$PIP3_INSTALLED" = "false" ]; then
             echo -e "${YELLOW}  Installing system packages (python3, pip3, GPIO/SPI)...${NC}"
-            sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "sudo apt-get update && sudo apt-get install -y python3 python3-pip python3-pil python3-numpy libopenjp2-7 libtiff6 python3-rpi.gpio python3-spidev" || {
+            sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "sudo apt-get update && sudo apt-get install -y python3 python3-pip python3-pil libopenjp2-7 libtiff6 python3-lgpio python3-gpiozero python3-spidev" || {
                 echo -e "${RED}  ✗ Failed to install system packages${NC}"
                 exit 1
             }
@@ -420,12 +428,12 @@ if [ "$DEPLOY_MAIN_ONLY" != true ]; then
             fi
             
             # Install other image libraries if missing
-            sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "sudo apt-get install -y python3-pil python3-numpy libtiff6 2>/dev/null" || true
-            
+            sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "sudo apt-get install -y python3-pil libtiff6 2>/dev/null" || true
+
             # Install GPIO and SPI system packages (required for e-ink display)
             echo -e "${YELLOW}  Checking GPIO/SPI system packages...${NC}"
-            sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "sudo apt-get install -y python3-rpi.gpio python3-spidev 2>/dev/null" || {
-                echo -e "${YELLOW}    ⚠ Some GPIO/SPI packages may not be available (gpiozero/spidev should still work)${NC}"
+            sshpass -p "$PI_PASSWORD" ssh $SSH_OPTS "${PI_USER}@${PI_SSH_HOST}" "sudo apt-get install -y python3-lgpio python3-gpiozero python3-spidev 2>/dev/null" || {
+                echo -e "${YELLOW}    ⚠ Some GPIO/SPI packages may not be available${NC}"
             }
             echo -e "${GREEN}  ✓ System libraries checked${NC}"
         fi
@@ -1389,7 +1397,7 @@ if [ -f "$DIST_DIR/install-all-services.sh" ]; then
         echo -e "${YELLOW}  2. Run: cd ${REMOTE_DIR} && sudo ./install-all-services.sh${NC}"
         echo ""
         echo -e "${YELLOW}Or enable passwordless sudo for automatic installation:${NC}"
-        echo -e "${YELLOW}  cd /Users/mik/Development/Pi/OVBuddy/scripts${NC}"
+        echo -e "${YELLOW}  cd ${SCRIPT_DIR}${NC}"
         echo -e "${YELLOW}  ./setup-passwordless-sudo.sh${NC}"
     else
         echo -e "${GREEN}  ✓ Services installed and configured:${NC}"
@@ -1406,11 +1414,43 @@ echo -e "${YELLOW}Checking Mac-side Terminal Buddy dependencies...${NC}"
 # bleak is required by tools/mac-bridge/bridge.py (BLE bridge for Claude Code)
 if ! python3 -c "import bleak" 2>/dev/null; then
     echo -e "${YELLOW}  Installing bleak (BLE bridge for Claude Code terminal)...${NC}"
-    if python3 -m pip install --user bleak 2>/dev/null || python3 -m pip install bleak 2>/dev/null; then
+    BLEAK_INSTALLED=false
+
+    # Try uv first (handles venvs and PEP 668 systems cleanly)
+    if command -v uv &>/dev/null; then
+        if uv pip install bleak 2>/dev/null; then
+            BLEAK_INSTALLED=true
+        fi
+    fi
+
+    # pip fallback: --user, then --break-system-packages (needed on Homebrew/system Python)
+    if [ "$BLEAK_INSTALLED" = false ]; then
+        python3 -m pip install --user bleak 2>/dev/null && BLEAK_INSTALLED=true || true
+    fi
+    if [ "$BLEAK_INSTALLED" = false ]; then
+        python3 -m pip install --break-system-packages bleak 2>/dev/null && BLEAK_INSTALLED=true || true
+    fi
+    if [ "$BLEAK_INSTALLED" = false ]; then
+        pip3 install --break-system-packages bleak 2>/dev/null && BLEAK_INSTALLED=true || true
+    fi
+
+    # Last resort: project-local venv in tools/mac-bridge/
+    if [ "$BLEAK_INSTALLED" = false ]; then
+        BRIDGE_DIR="$PROJECT_ROOT/tools/mac-bridge"
+        BRIDGE_VENV="$BRIDGE_DIR/.venv"
+        if python3 -m venv "$BRIDGE_VENV" 2>/dev/null && "$BRIDGE_VENV/bin/pip" install bleak 2>/dev/null; then
+            BLEAK_INSTALLED=true
+            echo -e "${YELLOW}  ℹ bleak installed in local venv: ${BRIDGE_VENV}${NC}"
+            echo -e "${YELLOW}    Update your MCP server config to use: ${BRIDGE_VENV}/bin/python${NC}"
+        fi
+    fi
+
+    if [ "$BLEAK_INSTALLED" = true ] && python3 -c "import bleak" 2>/dev/null; then
         echo -e "${GREEN}  ✓ bleak installed${NC}"
     else
         echo -e "${YELLOW}  ⚠ Could not install bleak automatically${NC}"
-        echo -e "${YELLOW}    Install manually: pip3 install bleak${NC}"
+        echo -e "${YELLOW}    Try: pip3 install --break-system-packages bleak${NC}"
+        echo -e "${YELLOW}    Or:  uv pip install bleak   (brew install uv)${NC}"
     fi
 else
     echo -e "${GREEN}  ✓ bleak already installed${NC}"

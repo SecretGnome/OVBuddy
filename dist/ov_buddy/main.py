@@ -20,6 +20,7 @@ import socket
 import subprocess
 import uuid
 import hmac
+import hashlib
 import secrets
 import shutil
 import textwrap
@@ -4712,25 +4713,41 @@ def exit_ap_mode_if_active():
         print(f"Warning: Error while exiting AP mode: {e}")
         return False
 
+def _passphrase_to_psk(ssid: str, passphrase: str) -> str:
+    """Derive the 64-hex WPA PSK from SSID + passphrase (PBKDF2-SHA1, 4096 rounds).
+
+    Returns the value unchanged if it is already a 64-hex PSK or if it is empty.
+    """
+    if not passphrase:
+        return passphrase
+    if len(passphrase) == 64 and all(c in "0123456789abcdefABCDEF" for c in passphrase):
+        return passphrase
+    raw = hashlib.pbkdf2_hmac("sha1", passphrase.encode(), ssid.encode(), 4096, 32)
+    return raw.hex()
+
+
 def connect_to_wifi(ssid, password=None):
     """Connect to a WiFi network using wpa_supplicant or nmcli"""
     try:
         # First, exit AP mode if active (WiFi interface cannot connect while hosting AP)
         if exit_ap_mode_if_active():
             print("Exited AP mode, proceeding with WiFi connection...")
-        
+
+        # Hash the passphrase to PSK before storing so plaintext never lands on disk.
+        psk = _passphrase_to_psk(ssid, password or "") if password else ""
+
         # Persist known WiFi immediately (so it survives reboot even if the
         # connection is still in progress / DHCP hasn't completed yet).
         try:
             global LAST_WIFI_SSID, LAST_WIFI_PASSWORD, KNOWN_WIFIS
             LAST_WIFI_SSID = str(ssid)
-            LAST_WIFI_PASSWORD = str(password or "")
+            LAST_WIFI_PASSWORD = psk
             # Update known_wifis
             now_iso = datetime.now().isoformat()
             entry = KNOWN_WIFIS.get(LAST_WIFI_SSID, {}) if isinstance(KNOWN_WIFIS, dict) else {}
             if not isinstance(entry, dict):
                 entry = {}
-            entry["password"] = LAST_WIFI_PASSWORD
+            entry["password"] = psk
             entry["last_seen"] = now_iso
             entry["last_connected"] = now_iso
             if not isinstance(KNOWN_WIFIS, dict):
@@ -4801,7 +4818,9 @@ def connect_to_wifi(ssid, password=None):
 
             _wpa(['set_network', network_id, 'ssid', f'"{ssid}"'])
             if password:
-                _wpa(['set_network', network_id, 'psk', f'"{password}"'])
+                # wpa_cli: quoted string = passphrase; bare 64-hex = raw PSK
+                psk_value = psk if (psk and psk != password) else f'"{password}"'
+                _wpa(['set_network', network_id, 'psk', psk_value])
             else:
                 _wpa(['set_network', network_id, 'key_mgmt', 'NONE'])
             _wpa(['set_network', network_id, 'priority', '10'], required=False)
@@ -4848,7 +4867,7 @@ if FLASK_AVAILABLE:
     def _require_basic_auth():
         # Machine-to-machine endpoints have their own auth (X-Claude-Buddy-Passcode); skip Basic Auth.
         # Public download paths are exempt so the installer can be fetched before auth is configured.
-        _EXEMPT_PATHS = {"/api/terminal-buddy/heartbeat", "/download/install-terminal-buddy.sh"}
+        _EXEMPT_PATHS = {"/api/terminal-buddy/heartbeat", "/api/terminal-buddy/permission", "/download/install-terminal-buddy.sh"}
         if request.path in _EXEMPT_PATHS:
             return None
 
@@ -4951,6 +4970,8 @@ if FLASK_AVAILABLE:
         load_web_settings()
         if not _is_module_enabled("config_json"):
             load_config(force=True)
+        else:
+            load_config()  # mtime-aware: picks up changes written by ClaudeBuddy process
         return jsonify(get_config_dict())
 
     @app.route('/api/config', methods=['POST'])
@@ -5054,6 +5075,31 @@ if FLASK_AVAILABLE:
             return jsonify({"count": species_count(), "names": list(SPECIES)})
         except Exception as e:
             return jsonify({"success": False, "error": str(e)}), 500
+
+    @app.route('/api/terminal-buddy/permission', methods=['GET'])
+    def terminal_buddy_permission():
+        """Poll for a permission decision written by the ClaudeBuddy display process."""
+        try:
+            expected = CLAUDE_BUDDY_PASSCODE
+            if expected:
+                provided = request.headers.get("X-Claude-Buddy-Passcode", "")
+                if provided != expected:
+                    return jsonify({"success": False, "error": "Unauthorized"}), 403
+            req_id = request.args.get("id", "")
+            decision_path = os.path.join(_DIST_DIR, ".terminal_buddy_permission.json")
+            if not os.path.isfile(decision_path):
+                return jsonify({"pending": True})
+            with open(decision_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("id") != req_id:
+                return jsonify({"pending": True})
+            try:
+                os.remove(decision_path)
+            except OSError:
+                pass
+            return jsonify({"pending": False, "decision": data.get("decision", "deny")})
+        except Exception as e:
+            return jsonify({"pending": True, "error": str(e)})
 
     @app.route('/api/terminal-buddy/heartbeat', methods=['POST'])
     def terminal_buddy_heartbeat():

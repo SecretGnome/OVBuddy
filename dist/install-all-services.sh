@@ -208,23 +208,32 @@ fi
 # Start WiFi monitor (before display and web services)
 if [ "$WIFI_INSTALLED" = true ]; then
     systemctl enable ovbuddy-wifi
-    systemctl start ovbuddy-wifi
-    echo -e "${GREEN}✓ ovbuddy-wifi service enabled and started${NC}"
+    if systemctl start ovbuddy-wifi; then
+        echo -e "${GREEN}✓ ovbuddy-wifi service enabled and started${NC}"
+    else
+        echo -e "${YELLOW}⚠ ovbuddy-wifi unit installed but failed to start (check: journalctl -u ovbuddy-wifi)${NC}"
+    fi
     sleep 1
 fi
 
 # Start display service
 if [ "$OVBUDDY_INSTALLED" = true ]; then
     systemctl enable ovbuddy
-    systemctl start ovbuddy
-    echo -e "${GREEN}✓ ovbuddy service enabled and started${NC}"
+    if systemctl start ovbuddy; then
+        echo -e "${GREEN}✓ ovbuddy service enabled and started${NC}"
+    else
+        echo -e "${YELLOW}⚠ ovbuddy unit installed but failed to start (check: journalctl -u ovbuddy)${NC}"
+    fi
 fi
 
 # Start web service
 if [ "$WEB_INSTALLED" = true ]; then
     systemctl enable ovbuddy-web
-    systemctl start ovbuddy-web
-    echo -e "${GREEN}✓ ovbuddy-web service enabled and started${NC}"
+    if systemctl start ovbuddy-web; then
+        echo -e "${GREEN}✓ ovbuddy-web service enabled and started${NC}"
+    else
+        echo -e "${YELLOW}⚠ ovbuddy-web unit installed but failed to start (check: journalctl -u ovbuddy-web)${NC}"
+    fi
 fi
 
 # Show status

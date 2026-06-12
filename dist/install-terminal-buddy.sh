@@ -479,6 +479,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -668,6 +669,30 @@ def main() -> None:
     except Exception:
         pass  # fail open — never block Claude Code
 
+    # For permission requests, poll the Pi for the button decision (up to 55 s)
+    if event_name == "PermissionRequest" and pi_url:
+        tool_use_id = event.get("tool_use_id", "")
+        if tool_use_id:
+            poll_url = f"{pi_url}/api/terminal-buddy/permission"
+            deadline = time.time() + 55
+            while time.time() < deadline:
+                try:
+                    poll_req = urllib.request.Request(
+                        f"{poll_url}?id={tool_use_id}",
+                        headers=headers,
+                    )
+                    with urllib.request.urlopen(poll_req, timeout=3) as r:
+                        data = json.loads(r.read())
+                    if not data.get("pending", True):
+                        cc_decision = "allow_once" if data.get("decision") == "once" else "deny"
+                        sys.stdout.write(json.dumps({"decision": cc_decision}) + "\n")
+                        sys.stdout.flush()
+                        sys.exit(0)
+                except Exception:
+                    pass
+                time.sleep(1.0)
+        # Timed out — fall through to Claude Code's normal approval prompt
+
     sys.exit(0)
 
 
@@ -758,7 +783,7 @@ else:
 HOOK_EVENTS = {
     "SessionStart":      {"type": "command", "command": hook_path, "timeout": 5},
     "PreToolUse":        {"type": "command", "command": hook_path, "timeout": 5, "async": True},
-    "PermissionRequest": {"type": "command", "command": hook_path, "timeout": 5},
+    "PermissionRequest": {"type": "command", "command": hook_path, "timeout": 60},
     "PostToolUse":       {"type": "command", "command": hook_path, "timeout": 5, "async": True},
     "Stop":              {"type": "command", "command": hook_path, "timeout": 5, "async": True},
     "SessionEnd":        {"type": "command", "command": hook_path, "timeout": 5},

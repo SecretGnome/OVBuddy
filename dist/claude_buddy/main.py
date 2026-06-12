@@ -222,6 +222,13 @@ def run(display=None, skip_boot_qr=False):
 
     def on_send(obj: dict):
         outbound.append(obj)
+        # In terminal mode, persist permission decisions to a file so the Mac hook can poll for them
+        if use_terminal and obj.get("cmd") == "permission":
+            try:
+                with open(os.path.join(base_dir, ".terminal_buddy_permission.json"), "w", encoding="utf-8") as _f:
+                    json.dump(obj, _f)
+            except OSError:
+                pass
 
     def on_hb(hb: Heartbeat):
         state.heartbeat = hb

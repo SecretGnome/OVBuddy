@@ -103,8 +103,20 @@ async function refreshClaudeBuddyStatus() {
         } else {
             lines.push('BLE: not advertising — on the Pi run: sudo ./setup-claude-ble.sh && sudo systemctl restart ovbuddy');
         }
+        // Sync species dropdown to live state from status file
+        if (data.species_index != null) {
+            const cbSpecies = document.getElementById('claude_buddy_species');
+            if (cbSpecies && cbSpecies.options.length > 0) {
+                cbSpecies.value = String(data.species_index);
+            }
+        }
+        const speciesName = (() => {
+            const sel = document.getElementById('claude_buddy_species');
+            return sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex]?.text : null;
+        })();
         lines.push(
             `Name: ${data.ble_name || data.device_name || '—'}`,
+            `Species: ${speciesName || (data.species_index ?? '—')}`,
             `Persona: ${data.persona || '—'}`,
             `Message: ${data.msg || '(none)'}`,
         );
